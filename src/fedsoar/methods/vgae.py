@@ -10,9 +10,7 @@ import torch.nn.functional as functional
 from torch import nn
 
 
-def normalize_adjacency(
-    adjacency: torch.Tensor, add_self_loops: bool = True
-) -> torch.Tensor:
+def normalize_adjacency(adjacency: torch.Tensor, add_self_loops: bool = True) -> torch.Tensor:
     if add_self_loops:
         adjacency = adjacency + torch.eye(
             adjacency.shape[0], device=adjacency.device, dtype=adjacency.dtype
@@ -63,28 +61,6 @@ class VGAEDiagnostics:
     kl: float
 
 
-def spectral_embedding(weighted_adjacency: np.ndarray, dimension: int) -> np.ndarray:
-    """Optional deterministic graph embedding retained for legacy experiments."""
-
-    adjacency = np.asarray(weighted_adjacency, dtype=np.float64)
-    clients = adjacency.shape[0]
-    with_loops = adjacency + np.eye(clients)
-    degree = np.maximum(with_loops.sum(axis=1), 1.0e-12)
-    normalized = degree[:, None] ** -0.5 * with_loops * degree[None, :] ** -0.5
-    eigenvalues, eigenvectors = np.linalg.eigh(normalized)
-    retain = min(dimension, clients)
-    indices = np.argsort(eigenvalues)[-retain:][::-1]
-    embedding = eigenvectors[:, indices] * np.sqrt(np.abs(eigenvalues[indices]))[None, :]
-    # Fix the arbitrary eigenvector sign for deterministic manifests and tests.
-    for column in range(embedding.shape[1]):
-        pivot = int(np.argmax(np.abs(embedding[:, column])))
-        if embedding[pivot, column] < 0:
-            embedding[:, column] *= -1
-    if retain < dimension:
-        embedding = np.pad(embedding, ((0, 0), (0, dimension - retain)))
-    return embedding
-
-
 def vgae_loss(
     latent: torch.Tensor,
     mean: torch.Tensor,
@@ -102,18 +78,19 @@ def vgae_loss(
         positives = targets[mask].sum()
         negatives = mask.sum() - positives
         positive_weight = (negatives / positives.clamp_min(1.0)).clamp_min(1.0)
-    reconstruction = functional.binary_cross_entropy_with_logits(
-        logits[mask],
-        targets[mask],
-        pos_weight=positive_weight,
-        reduction="sum",
-    ) / clients
+    reconstruction = (
+        functional.binary_cross_entropy_with_logits(
+            logits[mask],
+            targets[mask],
+            pos_weight=positive_weight,
+            reduction="sum",
+        )
+        / clients
+    )
     # Reconstruction and KL are both summed ELBO terms normalized by the same
     # node count. Averaging BCE over N(N-1) pairs while averaging KL over N
     # nodes would accidentally multiply the relative KL weight by N-1.
-    kl = -0.5 * torch.sum(
-        1.0 + 2.0 * log_std - mean.square() - torch.exp(2.0 * log_std)
-    ) / clients
+    kl = -0.5 * torch.sum(1.0 + 2.0 * log_std - mean.square() - torch.exp(2.0 * log_std)) / clients
     return reconstruction + kl_weight * kl, reconstruction, kl
 
 

@@ -53,4 +53,3 @@ def test_nonempty_run_directory_requires_resume(tmp_path: Path) -> None:
     (occupied / "keep.txt").write_text("user data", encoding="utf-8")
     with pytest.raises(FileExistsError):
         FederatedTrainer(config, run_dir=occupied)
-

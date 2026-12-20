@@ -1,10 +1,6 @@
-"""FedSOAR public API with backwards-compatible FedHyDRA implementations."""
+"""Federated Learning under Client Heterogeneity via Soft Overlap-Aware Relations."""
 
-import sys
+from fedsoar.config import Config, FedHyDRAConfig, FedSOARConfig, load_config
 
-from fedhydra import Config, FedHyDRAConfig, FedSOARConfig, __version__, config, load_config
-
-# Share module/class identities with legacy imports and serialized user objects.
-sys.modules[__name__ + ".config"] = config
-
-__all__ = ["Config", "FedHyDRAConfig", "FedSOARConfig", "__version__", "load_config"]
+__all__ = ["Config", "FedHyDRAConfig", "FedSOARConfig", "load_config"]
+__version__ = "0.3.0"

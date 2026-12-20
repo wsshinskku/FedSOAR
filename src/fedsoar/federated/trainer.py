@@ -1,4 +1,4 @@
-"""End-to-end deterministic simulator for FedAvg, FedProx, and FedSOAR."""
+"""End-to-end deterministic simulator for FedSOAR."""
 
 from __future__ import annotations
 
@@ -17,15 +17,16 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from fedhydra.config import Config, canonical_config_dict
-from fedhydra.data import ClientDataset, build_datasets, build_partition
-from fedhydra.evaluation import evaluate_model, summarize_curve
-from fedhydra.federated.client import ClientResult, train_client
-from fedhydra.federated.server import FedHyDRAServer
-from fedhydra.methods.aggregation import aggregate_fedavg, apply_delta
-from fedhydra.methods.summaries import RandomFourierFeatures, compute_client_summary
-from fedhydra.models import build_model
-from fedhydra.utils import (
+from fedsoar.config import Config, canonical_config_dict
+from fedsoar.data import ClientDataset, build_datasets, build_local_test_indices
+from fedsoar.data.protocol import LocalTests, Protocol
+from fedsoar.evaluation import evaluate_local, evaluate_model, summarize_curve
+from fedsoar.federated.client import ClientResult, train_client
+from fedsoar.federated.server import FedSOARServer
+from fedsoar.methods.aggregation import apply_delta
+from fedsoar.methods.summaries import RandomFourierFeatures, compute_client_summary
+from fedsoar.models import build_model
+from fedsoar.utils import (
     LOGGER,
     atomic_json_dump,
     count_parameters,
@@ -42,6 +43,7 @@ class FederatedTrainer:
         run_dir: str | Path | None = None,
         resume: str | Path | None = None,
     ) -> None:
+        config.validate()
         self.config = config
         seed_everything(config.experiment.seed, config.experiment.deterministic)
         self.device = resolve_device(config.experiment.device)
@@ -59,16 +61,17 @@ class FederatedTrainer:
         self.run_dir.mkdir(parents=True, exist_ok=True)
 
         self.bundle = build_datasets(config.data, config.experiment.seed)
-        self.partition = build_partition(
-            self.bundle.train_targets, config.data, config.experiment.seed
+        self.protocol = Protocol.build(config, self.bundle)
+        self.partition = self.protocol.training
+        self.stress = self.protocol.stress
+        self.heldout = self.protocol.heldout
+        self.model = build_model(config.model, self.bundle.num_classes, self.bundle.channels).to(
+            self.device
         )
-        self.model = build_model(
-            config.model, self.bundle.num_classes, self.bundle.channels
-        ).to(self.device)
         self.rff = RandomFourierFeatures(
             input_dimension=self.model.feature_dimension,
-            output_dimension=config.fedhydra.rff_dimension,
-            gamma=config.fedhydra.rff_gamma,
+            output_dimension=config.fedsoar.rff_dimension,
+            gamma=config.fedsoar.rff_gamma,
             seed=config.experiment.seed + 101,
         )
         self.histogram_cache = np.full(
@@ -77,27 +80,26 @@ class FederatedTrainer:
             dtype=np.float64,
         )
         self.rff_cache = np.zeros(
-            (config.data.num_clients, config.fedhydra.rff_dimension), dtype=np.float64
+            (config.data.num_clients, config.fedsoar.rff_dimension), dtype=np.float64
         )
         self.summary_valid = np.zeros(config.data.num_clients, dtype=bool)
         self.last_seen = np.full(config.data.num_clients, -1, dtype=np.int64)
-        self.server = None
-        if config.federated.method in {"fedsoar", "fedhydra"}:
-            self.server = FedHyDRAServer(
-                config.fedhydra,
-                clients=config.data.num_clients,
-                node_feature_dimension=self.bundle.num_classes
-                + config.fedhydra.rff_dimension,
-                device=self.device,
-                seed=config.experiment.seed + 303,
-            )
-        self.schedule = self._participation_schedule()
+        self.server = FedSOARServer(
+            config.fedsoar,
+            clients=config.data.num_clients,
+            node_feature_dimension=self.bundle.num_classes + config.fedsoar.rff_dimension,
+            device=self.device,
+            seed=(config.experiment.seed + 303) % 2**32,
+        )
+        self.schedule = self.protocol.schedule
         self.metrics: list[dict[str, Any]] = []
         self.round_times: list[dict[str, Any]] = []
         self.start_round = 0
-        self._write_manifest()
         if resume is not None:
             self._load_checkpoint(Path(resume))
+            if self.start_round:
+                self._advance_population(self.start_round - 1, replay=True)
+        self._write_manifest()
 
     def _write_manifest(self) -> None:
         packages = {}
@@ -107,10 +109,10 @@ class FederatedTrainer:
             except importlib.metadata.PackageNotFoundError:
                 packages[package] = None
         atomic_json_dump(self.config.to_dict(), self.run_dir / "config.json")
-        atomic_json_dump(self.partition.to_jsonable(), self.run_dir / "partition.json")
+        self.protocol.save(self.run_dir)
         atomic_json_dump(
             {
-                "implementation": "FedSOAR research implementation (formerly FedHyDRA)",
+                "implementation": "FedSOAR",
                 "parameter_count": count_parameters(self.model),
                 "device": str(self.device),
                 "environment": {
@@ -124,41 +126,54 @@ class FederatedTrainer:
                         for index in range(torch.cuda.device_count())
                     ],
                 },
-                "aggregation_scope": self.config.fedhydra.mixture_share_scope,
-                "hybrid_mode": self.config.fedhydra.hybrid_mode,
-                "embedding_mode": self.config.fedhydra.embedding_mode,
-                "hard_memberships": self.config.fedhydra.hard_memberships,
-                "structured_partition_template": self.partition.metadata.get("template"),
+                "aggregation_scope": "all_clients",
+                "hybrid_mode": self.config.fedsoar.hybrid_mode,
+                "embedding_mode": self.config.fedsoar.embedding_mode,
+                "hard_memberships": self.config.fedsoar.hard_memberships,
+                "mixing_matrix": self.partition.metadata.get("mixing_matrix"),
                 "notes": [
-                    "Structured partitions use seeded adjacent class anchors and boundary-client mixtures.",
                     "Model architecture, RFF bandwidth, and VGAE training settings are saved in config.json.",
                     "all_clients uses population mixture shares and participant-only cluster means.",
-                    "Structured-domain shifts are applied to training clients; evaluation uses the clean test split.",
+                    "Group shifts apply to structured training and local test data. Global evaluation uses the clean full test set.",
                     "Round timing excludes evaluation and does not simulate network latency.",
                 ],
             },
             self.run_dir / "implementation_manifest.json",
         )
 
-    def _participation_schedule(self) -> np.ndarray:
-        rng = np.random.default_rng(self.config.experiment.seed + 202)
-        return np.stack(
-            [
-                np.sort(
-                    rng.choice(
-                        self.config.data.num_clients,
-                        size=self.config.data.clients_per_round,
-                        replace=False,
-                    )
-                )
-                for _ in range(self.config.federated.rounds)
-            ]
+    def _advance_population(self, round_index: int, *, replay: bool = False) -> None:
+        previous = self.partition
+        self.partition, newcomers = self.stress.advance(round_index)
+        if self.config.data.stress == "shift" and previous is not self.partition:
+            self.heldout = build_local_test_indices(
+                self.bundle.test_targets,
+                self.partition,
+                self.config.experiment.seed,
+                domains=self.bundle.test_domains,
+            )
+        if replay:
+            return
+        for i in newcomers:
+            self._update_summary(i, round_index)
+        if newcomers and round_index % self.config.fedsoar.clustering_interval:
+            # A newly active client must never inherit another client's posterior.
+            self.server.responsibilities[newcomers] = 1.0 / self.config.fedsoar.gmm_clusters
+            self.server.mixture_weights = self.server.responsibilities.mean(axis=0)
+
+    def _local_accuracy(self) -> float:
+        dataset = LocalTests(self.config, self.bundle, self.partition, self.heldout)
+        loader = DataLoader(
+            dataset,
+            batch_size=max(self.config.federated.batch_size, 128),
+            shuffle=False,
+            num_workers=self.config.data.num_workers,
+            pin_memory=self.device.type == "cuda",
+            worker_init_fn=worker_seed,
         )
+        return evaluate_local(self.model, loader, self.device, self.config.data.num_clients)
 
     def _client_dataset(self, client_id: int, summary: bool = False) -> ClientDataset:
-        transform = (
-            self.bundle.summary_transform if summary else self.bundle.train_transform
-        )
+        transform = self.bundle.summary_transform if summary else self.bundle.train_transform
         memberships = None
         shift = 0.0
         if self.config.data.partition == "structured":
@@ -189,9 +204,9 @@ class FederatedTrainer:
             loader=self._summary_loader(client_id),
             rff=self.rff,
             num_classes=self.bundle.num_classes,
-            beta=self.config.fedhydra.histogram_beta,
+            beta=self.config.fedsoar.histogram_beta,
             device=self.device,
-            normalize_features=self.config.fedhydra.normalize_features,
+            normalize_features=self.config.fedsoar.normalize_features,
             max_samples=self.config.federated.max_summary_samples,
         )
         self.histogram_cache[client_id] = summary.label_histogram
@@ -221,7 +236,7 @@ class FederatedTrainer:
     def _train_participants(self, round_index: int, participants: np.ndarray) -> list[ClientResult]:
         results: list[ClientResult] = []
         for client_id in tqdm(participants.tolist(), desc=f"round {round_index}", leave=False):
-            if self.server is not None:
+            if self.last_seen[client_id] != round_index:
                 self._update_summary(client_id, round_index)
             result = train_client(
                 client_id=client_id,
@@ -233,17 +248,23 @@ class FederatedTrainer:
                 total_rounds=self.config.federated.rounds,
                 seed=self.config.experiment.seed + round_index * 100_003 + client_id,
                 num_workers=self.config.data.num_workers,
+                batch_transform=self.stress.batch_transform(
+                    client_id, round_index, self.bundle.summary_transform
+                ),
             )
             results.append(result)
         return results
 
-    def _aggregate(self, results: list[ClientResult]) -> tuple[dict[str, torch.Tensor], np.ndarray | None]:
+    def _aggregate(self, results: list[ClientResult]) -> tuple[dict[str, torch.Tensor], np.ndarray]:
         updates = [result.update for result in results]
         counts = [result.sample_count for result in results]
         participants = [result.client_id for result in results]
-        if self.server is None:
-            return aggregate_fedavg(updates, counts), None
-        return self.server.aggregate(updates, participants, counts)
+        return self.server.aggregate(
+            updates,
+            participants,
+            counts,
+            population_counts=[len(ix) for ix in self.partition.client_indices],
+        )
 
     def _append_metric(self, row: dict[str, Any]) -> None:
         self.metrics.append(row)
@@ -280,14 +301,16 @@ class FederatedTrainer:
         temporary = path.with_suffix(".tmp")
         payload = {
             "next_round": next_round,
-            "model": {name: value.detach().cpu() for name, value in self.model.state_dict().items()},
+            "model": {
+                name: value.detach().cpu() for name, value in self.model.state_dict().items()
+            },
             "histogram_cache": torch.from_numpy(self.histogram_cache),
             "rff_cache": torch.from_numpy(self.rff_cache),
             "summary_valid": torch.from_numpy(self.summary_valid),
             "last_seen": torch.from_numpy(self.last_seen),
             "metrics": self.metrics,
             "round_times": self.round_times,
-            "server": None if self.server is None else self.server.state_dict(),
+            "server": self.server.state_dict(),
             "config": self.config.to_dict(),
             "rng": {
                 "torch": torch.random.get_rng_state(),
@@ -301,7 +324,10 @@ class FederatedTrainer:
     def _load_checkpoint(self, path: Path) -> None:
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
         saved_config = checkpoint.get("config")
-        if not isinstance(saved_config, dict) or canonical_config_dict(saved_config) != self.config.to_dict():
+        if (
+            not isinstance(saved_config, dict)
+            or canonical_config_dict(saved_config) != self.config.to_dict()
+        ):
             raise ValueError("checkpoint configuration differs from the requested configuration")
         self.model.load_state_dict(checkpoint["model"])
         self.model.to(self.device)
@@ -312,8 +338,7 @@ class FederatedTrainer:
         self.metrics = list(checkpoint["metrics"])
         self.round_times = list(checkpoint.get("round_times", []))
         self.start_round = int(checkpoint["next_round"])
-        if self.server is not None and checkpoint["server"] is not None:
-            self.server.load_state_dict(checkpoint["server"])
+        self.server.load_state_dict(checkpoint["server"])
         rng = checkpoint.get("rng")
         if rng is not None:
             torch.random.set_rng_state(rng["torch"])
@@ -324,9 +349,9 @@ class FederatedTrainer:
         LOGGER.info("Resumed from %s at round %d", path, self.start_round)
 
     def run(self) -> dict[str, Any]:
-        if self.server is not None and self.config.federated.bootstrap_summaries:
+        if self.config.federated.bootstrap_summaries:
             self.bootstrap_summaries()
-        elif self.server is not None and not self.summary_valid.all():
+        elif not self.summary_valid.all():
             raise ValueError(
                 "FedSOAR requires complete summary caches at the first structural refresh; "
                 "enable federated.bootstrap_summaries"
@@ -339,12 +364,9 @@ class FederatedTrainer:
             if self.device.type == "cuda":
                 torch.cuda.synchronize(self.device)
             started = time.perf_counter()
+            self._advance_population(round_index)
             results = self._train_participants(round_index, participants)
-            refresh: Any = None
-            if self.server is not None:
-                refresh = self.server.refresh(
-                    round_index, self.histogram_cache, self.rff_cache
-                )
+            refresh = self.server.refresh(round_index, self.histogram_cache, self.rff_cache)
             delta, priors = self._aggregate(results)
             updated = apply_delta(
                 self.model.state_dict(), delta, self.config.federated.server_learning_rate
@@ -358,6 +380,16 @@ class FederatedTrainer:
                     "round": round_index + 1,
                     "round_seconds": elapsed,
                     "participants": json.dumps(participants.tolist()),
+                    "identities": json.dumps(self.stress.active_ids[participants].tolist()),
+                    "omega": self.server.omega,
+                    "mean_difference": refresh.mean_difference,
+                    "omega_gradient": refresh.omega_gradient,
+                    "omega_objective": refresh.omega_objective,
+                    "embedding_updated": refresh.embedding_updated,
+                    "clustering_updated": refresh.clustering_updated,
+                    "vgae_loss": refresh.vgae_loss,
+                    "gmm_converged": refresh.gmm_converged,
+                    "mean_cache_age": float(np.mean(round_index - self.last_seen)),
                 }
             )
 
@@ -366,8 +398,11 @@ class FederatedTrainer:
                 evaluation = evaluate_model(
                     self.model, test_loader, self.bundle.num_classes, self.device
                 )
+                local = self._local_accuracy()
                 row = {
                     "round": round_index + 1,
+                    "local_accuracy": local,
+                    "local_accuracy_percent": 100 * local,
                     "balanced_accuracy": evaluation.balanced_accuracy,
                     "balanced_accuracy_percent": 100.0 * evaluation.balanced_accuracy,
                     "accuracy": evaluation.accuracy,
@@ -375,14 +410,12 @@ class FederatedTrainer:
                     "test_loss": evaluation.loss,
                     "client_loss": float(np.mean([result.mean_loss for result in results])),
                     "round_seconds": elapsed,
-                    "omega": None if self.server is None else self.server.omega,
-                    "wss": None if self.server is None else self.server.wss,
-                    "omega_updated": None if refresh is None else refresh.omega_updated,
-                    "embedding_updated": None if refresh is None else refresh.embedding_updated,
-                    "clustering_updated": None if refresh is None else refresh.clustering_updated,
-                    "mixture_priors": None
-                    if priors is None
-                    else json.dumps(priors.tolist()),
+                    "omega": self.server.omega,
+                    "wss": self.server.wss,
+                    "omega_updated": refresh.omega_updated,
+                    "embedding_updated": refresh.embedding_updated,
+                    "clustering_updated": refresh.clustering_updated,
+                    "mixture_priors": json.dumps(priors.tolist()),
                     "participants": json.dumps(participants.tolist()),
                 }
                 self._append_metric(row)
@@ -392,12 +425,15 @@ class FederatedTrainer:
                     evaluation.balanced_accuracy,
                     evaluation.loss,
                     elapsed,
-                    "-" if self.server is None else f"{self.server.omega:.3f}",
+                    f"{self.server.omega:.3f}",
                 )
             if (round_index + 1) % self.config.federated.checkpoint_every == 0:
                 last_checkpoint = self._checkpoint(round_index + 1)
 
-        if last_checkpoint is None or self.config.federated.rounds % self.config.federated.checkpoint_every:
+        if (
+            last_checkpoint is None
+            or self.config.federated.rounds % self.config.federated.checkpoint_every
+        ):
             last_checkpoint = self._checkpoint(self.config.federated.rounds)
         curve = summarize_curve(
             [float(row["balanced_accuracy"]) for row in self.metrics],
@@ -409,6 +445,7 @@ class FederatedTrainer:
             "seed": self.config.experiment.seed,
             "method": self.config.federated.method,
             "curve": curve,
+            "local_accuracy": self.metrics[-1]["local_accuracy"],
             "mean_round_seconds": float(
                 np.mean([float(row["round_seconds"]) for row in self.round_times])
             ),
@@ -417,5 +454,12 @@ class FederatedTrainer:
             "accuracy_unit": "fraction in curve; metrics.csv also includes explicit percent columns",
             "timing_note": "All rounds; includes training/summary/server work, excludes evaluation and network simulation.",
         }
+        if self.bundle.train_domains is not None:
+            from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
+
+            truth = self.partition.domain_memberships.argmax(axis=1)
+            predicted = self.server.responsibilities.argmax(axis=1)
+            summary["domain_ari"] = float(adjusted_rand_score(truth, predicted))
+            summary["domain_nmi"] = float(normalized_mutual_info_score(truth, predicted))
         atomic_json_dump(summary, self.run_dir / "summary.json")
         return summary

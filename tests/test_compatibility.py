@@ -48,9 +48,7 @@ def test_aliases_normalize_before_config_inheritance(
     base = (ROOT / "configs" / "smoke.yaml").read_text(encoding="utf-8")
     (tmp_path / "base.yaml").write_text(base.replace("fedsoar", base_key), encoding="utf-8")
     child = tmp_path / "child.yaml"
-    child.write_text(
-        f"_base_: base.yaml\n{child_key}:\n  vgae_epochs: 7\n", encoding="utf-8"
-    )
+    child.write_text(f"_base_: base.yaml\n{child_key}:\n  vgae_epochs: 7\n", encoding="utf-8")
     config = load_config(child)
     assert config.fedsoar.vgae_epochs == 7
     assert config.fedsoar is config.fedhydra

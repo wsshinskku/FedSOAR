@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from fedhydra.config import FederatedConfig
-from fedhydra.methods.aggregation import model_delta
-from fedhydra.utils import cosine_learning_rate, worker_seed
+from fedsoar.config import FederatedConfig
+from fedsoar.methods.aggregation import model_delta
+from fedsoar.utils import cosine_learning_rate, worker_seed
 
 
 @dataclass(slots=True)
@@ -31,12 +32,13 @@ def train_client(
     total_rounds: int,
     seed: int,
     num_workers: int,
+    *,
+    batch_transform: Callable[[torch.Tensor, torch.Tensor], tuple[torch.Tensor, torch.Tensor]]
+    | None = None,
 ) -> ClientResult:
     if len(dataset) == 0:
         raise ValueError(f"client {client_id} has no samples")
-    # Local stochasticity must depend only on the client/round seed. Otherwise
-    # server-side VGAE sampling would perturb dropout and augmentation streams
-    # relative to FedAvg/FedProx controls.
+    # Decouple local dropout and augmentation from server-side VGAE sampling.
     torch.manual_seed(seed)
     if device.type == "cuda":
         torch.cuda.manual_seed_all(seed)
@@ -52,12 +54,6 @@ def train_client(
     )
     local_model = copy.deepcopy(global_model).to(device)
     local_model.train()
-    global_state = {
-        name: value.detach().clone() for name, value in global_model.state_dict().items()
-    }
-    reference_parameters = {
-        name: value.detach().clone() for name, value in global_model.named_parameters()
-    }
     learning_rate = cosine_learning_rate(config.learning_rate, round_index, total_rounds)
     optimizer = torch.optim.SGD(
         local_model.parameters(),
@@ -72,29 +68,26 @@ def train_client(
     except (AttributeError, TypeError):  # PyTorch 2.1 compatibility
         scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
     total_loss = 0.0
-    batches = 0
+    seen = 0
     for _ in range(config.local_epochs):
         for images, labels in loader:
+            if batch_transform is not None:
+                images, labels = batch_transform(images, labels)
             images = images.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
                 loss = criterion(local_model(images), labels)
-                if config.proximal_mu > 0:
-                    proximal = torch.zeros((), device=device)
-                    for name, parameter in local_model.named_parameters():
-                        proximal += (parameter - reference_parameters[name]).square().sum()
-                    loss = loss + 0.5 * config.proximal_mu * proximal
             scaler.scale(loss).backward()
             scaler.step(optimizer)
             scaler.update()
-            total_loss += float(loss.detach())
-            batches += 1
-    update = model_delta(local_model.state_dict(), global_state)
+            total_loss += float(loss.detach()) * labels.numel()
+            seen += labels.numel()
+    update = model_delta(local_model.state_dict(), global_model.state_dict())
     del local_model
     return ClientResult(
         client_id=client_id,
         sample_count=len(dataset),
         update=update,
-        mean_loss=total_loss / max(batches, 1),
+        mean_loss=total_loss / seen,
     )

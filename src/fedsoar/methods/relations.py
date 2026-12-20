@@ -1,4 +1,4 @@
-"""Equations (6)-(15): calibrated hybrid discrepancies and top-k graph."""
+"""FedSOAR calibrated hybrid discrepancies and top-k graph."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def pairwise_jsd(histograms: np.ndarray) -> np.ndarray:
     histograms = np.asarray(histograms, dtype=np.float64)
     if histograms.ndim != 2:
         raise ValueError("histograms must be a two-dimensional array")
-    if np.any(histograms <= 0):
+    if not np.isfinite(histograms).all() or np.any(histograms <= 0):
         raise ValueError("JSD expects strictly positive smoothed histograms")
     histograms = histograms / histograms.sum(axis=1, keepdims=True)
     left = histograms[:, None, :]
@@ -38,6 +38,8 @@ def pairwise_jsd(histograms: np.ndarray) -> np.ndarray:
 
 def pairwise_squared_distance(values: np.ndarray) -> np.ndarray:
     values = np.asarray(values, dtype=np.float64)
+    if values.ndim != 2 or not np.isfinite(values).all():
+        raise ValueError("RFF means must be a finite two-dimensional array")
     norms = np.sum(values * values, axis=1, keepdims=True)
     distances = norms + norms.T - 2.0 * (values @ values.T)
     distances = np.maximum(0.5 * (distances + distances.T), 0.0)
@@ -46,6 +48,8 @@ def pairwise_squared_distance(values: np.ndarray) -> np.ndarray:
 
 
 def calibrate(discrepancy: np.ndarray, epsilon: float) -> np.ndarray:
+    if not np.isfinite(epsilon) or epsilon <= 0:
+        raise ValueError("calibration epsilon must be positive")
     clients = discrepancy.shape[0]
     if clients < 2:
         return np.zeros_like(discrepancy, dtype=np.float64)
@@ -69,7 +73,11 @@ def projected_hybrid_update(
     return updated, gradient
 
 
-def topk_adjacency(hybrid: np.ndarray, neighbors: int, temperature: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def topk_adjacency(
+    hybrid: np.ndarray, neighbors: int, temperature: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if not np.isfinite(temperature) or temperature <= 0:
+        raise ValueError("graph temperature must be positive")
     clients = hybrid.shape[0]
     if hybrid.shape != (clients, clients):
         raise ValueError("hybrid discrepancy must be square")
@@ -98,7 +106,9 @@ class RelationEngine:
         omega: float = 0.5,
     ) -> None:
         self.clients = clients
-        self.neighbors = min(neighbors, clients - 1)
+        if not 1 <= neighbors < clients or not 0 <= omega <= 1:
+            raise ValueError("invalid neighborhood size or initial dual-scale weight")
+        self.neighbors = neighbors
         self.temperature = temperature
         self.scale_epsilon = scale_epsilon
         self.omega = float(omega)
@@ -112,6 +122,25 @@ class RelationEngine:
         self.mmd2 = pairwise_squared_distance(rff_means)
         self._jsd_scaled = calibrate(self.jsd, self.scale_epsilon)
         self._mmd2_scaled = calibrate(self.mmd2, self.scale_epsilon)
+
+    @property
+    def mean_difference(self) -> float:
+        """Pair mean m of the calibrated JSD minus squared MMD."""
+        if self._jsd_scaled is None or self._mmd2_scaled is None:
+            raise RuntimeError("compute discrepancies before measuring pair differences")
+        upper = np.triu_indices(self.clients, k=1)
+        return float(np.mean(self._jsd_scaled[upper] - self._mmd2_scaled[upper]))
+
+    def objective(self, regularization: float) -> float:
+        """Evaluate the scalar objective at the current weight after projection."""
+        if self._mmd2_scaled is None:
+            raise RuntimeError("compute discrepancies before evaluating the objective")
+        mean_b = float(self._mmd2_scaled[np.triu_indices(self.clients, k=1)].mean())
+        return (
+            mean_b
+            + self.omega * self.mean_difference
+            - regularization * self.omega * (1 - self.omega)
+        )
 
     def update_omega(self, learning_rate: float, regularization: float) -> float:
         if self._jsd_scaled is None or self._mmd2_scaled is None:
@@ -129,9 +158,7 @@ class RelationEngine:
         if self._jsd_scaled is None or self._mmd2_scaled is None:
             raise RuntimeError("compute discrepancies before building a graph")
         hybrid = self.omega * self._jsd_scaled + (1.0 - self.omega) * self._mmd2_scaled
-        similarity, directed, adjacency = topk_adjacency(
-            hybrid, self.neighbors, self.temperature
-        )
+        similarity, directed, adjacency = topk_adjacency(hybrid, self.neighbors, self.temperature)
         return RelationState(
             jsd=self.jsd,
             mmd2=self.mmd2,
@@ -142,4 +169,3 @@ class RelationEngine:
             directed_edges=directed,
             adjacency=adjacency,
         )
-

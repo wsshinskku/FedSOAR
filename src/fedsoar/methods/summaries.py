@@ -23,10 +23,9 @@ class RandomFourierFeatures:
         if input_dimension < 1 or output_dimension < 1 or gamma <= 0:
             raise ValueError("RFF dimensions and gamma must be positive")
         generator = torch.Generator(device="cpu").manual_seed(seed)
-        self.projection = (
-            torch.randn(input_dimension, output_dimension, generator=generator)
-            * np.sqrt(2.0 * gamma)
-        )
+        self.projection = torch.randn(
+            input_dimension, output_dimension, generator=generator
+        ) * np.sqrt(2.0 * gamma)
         self.phase = torch.rand(output_dimension, generator=generator) * (2.0 * np.pi)
         self.scale = float(np.sqrt(2.0 / output_dimension))
 
@@ -62,7 +61,7 @@ def compute_client_summary(
     num_classes: int,
     beta: float,
     device: torch.device,
-    normalize_features: bool = True,
+    normalize_features: bool = False,
     max_samples: int | None = None,
 ) -> ClientSummary:
     if beta <= 0:
@@ -94,4 +93,3 @@ def compute_client_summary(
         rff_mean=(rff_sum / seen).numpy(),
         sample_count=seen,
     )
-

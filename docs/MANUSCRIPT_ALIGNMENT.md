@@ -1,74 +1,33 @@
-# Alignment with the FedSOAR manuscript
+# FedSOAR method and experiment map
 
-This release accompanies **Federated Learning under Client Heterogeneity via Soft Overlap-Aware Relations**, by Wooseok Shin, Janghoon Yang, Zhiqiang Shen, and Jitae Shin. FedSOAR expands to *Federated Learning via Soft Overlap-Aware Relations*. The earlier project name was FedHyDRA; its GitHub URL is retained for compatibility.
+The following table links the method and evaluation protocol to the [source package](../src/fedsoar/). See [implementation notes](IMPLEMENTATION_NOTES.md) for the aggregation formula and refresh schedule.
 
-The supplied manuscript is prepared for Applied Soft Computing. Neither the citation metadata nor this repository asserts acceptance, publication, a DOI, or independent reproduction of its reported tables.
+| Component | Entry point | Check |
+|---|---|---|
+| Client assignment and held-out data | [partition.py](../src/fedsoar/data/partition.py), [protocol.py](../src/fedsoar/data/protocol.py) | Inspect training indices, local test indices and the participation schedule independently. |
+| Replacement, label shift and out-of-domain samples | [stress.py](../src/fedsoar/data/stress.py) | Each scenario changes a structured split. The event plan uses one-based rounds. |
+| Image model and local training | [mobilenet.py](../src/fedsoar/models/mobilenet.py), [client.py](../src/fedsoar/federated/client.py) | Each selected client starts with the same global weights and a fresh SGD optimizer. |
+| Summary cache and round order | [trainer.py](../src/fedsoar/federated/trainer.py), [summaries.py](../src/fedsoar/methods/summaries.py) | Compare participant IDs with cache age and refresh flags. |
+| Dual-scale score and graph | [relations.py](../src/fedsoar/methods/relations.py) | Check the calibrated pair mean, projected step, symmetric edges and zero diagonal. |
+| Embeddings and memberships | [vgae.py](../src/fedsoar/methods/vgae.py), [gmm.py](../src/fedsoar/methods/gmm.py) | The server uses concatenated summaries as node features. Each membership row sums to one. |
+| Soft post-stratification | [server.py](../src/fedsoar/federated/server.py), [aggregation.py](../src/fedsoar/methods/aggregation.py) | Population shares include clients absent from the current update. Only participants contribute model deltas. |
+| Accuracy | [metrics.py](../src/fedsoar/evaluation/metrics.py) | Global balanced accuracy averages per-class recall on the full test split. Local accuracy gives each client's held-out accuracy equal weight. |
 
-## What the repository implements
+## Benchmark profiles
 
-| Manuscript component | Repository support |
-|---|---|
-| Smoothed label histograms and shared RFF means, Eqs. (3)-(7) | Implemented |
-| Maximum-based calibration and projected adaptive JSD-MMD weight, Eqs. (8)-(12) | Implemented |
-| Symmetric weighted top-k relation graph, Eqs. (13)-(15) | Implemented over cached population summaries |
-| VGAE with weighted message passing and binary-support reconstruction, Eqs. (16)-(18) | Implemented |
-| Full-covariance GMM, soft memberships, and WSS, Eqs. (19)-(21) | Implemented |
-| Cluster-to-global update, Eqs. (22)-(23) | Implemented with explicit partial-participation scopes; see below |
-| Refresh order and default intervals (5, 10, 20) | Implemented |
-| CIFAR-100, Tiny-ImageNet, STL-10; random and structured splits | Implemented with the partition conventions below |
-| Fixed hybrid, JSD-only, MMD-only, no-VGAE, hard GMM ablations | Implemented; no-VGAE uses direct summary clustering |
-| Beta, graph-neighbor, and refresh-cadence sensitivity | Supported through configuration overrides |
-| FedAvg and FedProx controls | Implemented |
-| FedGCD, KL-FedDis, FedWaD, FedAF, FedDNA; Local-only and Centralized references | Not included as experiment runners |
-| Section 5.4 dynamic population, temporal-shift, and OOD scenarios | Protocols documented below; runners not included |
+The image classifier uses a MobileNetV2-Small backbone with width multiplier 0.5, 512 features, dropout 0.2 and Kaiming initialization. Training starts from scratch. Clients run five local epochs with batch size 32, momentum 0.9 and weight decay 1e-4. The initial learning rate of 0.01 follows a cosine schedule indexed by communication round.
 
-## Aggregation scopes need to be explicit
+| Profile | RGB input | Classes | Trainable parameters |
+|---|---:|---:|---:|
+| [CIFAR-100](../configs/cifar100.yaml) | 32 × 32 | 100 | 485,028 |
+| [Tiny-ImageNet](../configs/tiny-imagenet.yaml) | 64 × 64 | 200 | 536,328 |
+| [STL-10](../configs/stl10.yaml) | 96 × 96 | 10 | 438,858 |
+| [Digits-Five](../configs/digits-five.yaml) | 28 × 28 | 10 | 438,858 |
 
-Equation (20) defines the mixture share using all N clients. Equation (22) also writes its numerator and denominator over N clients, whereas Section 5.1 selects 20 participants from a population of 200. The manuscript does not explicitly state the active-set version of Eq. (22).
+The first three datasets have structured and random profiles. Digits-Five partitions each domain separately. The relation model receives no group or domain IDs. The [partition guide](STRUCTURED_PARTITIONS.md) specifies the block matrix, sample budgets, class ordering and finite-pool allocation rules.
 
-This implementation retains the existing `mixture_share_scope: all_clients` convention:
+The [ablation configurations](../configs/) fix the mixture weight, use one discrepancy scale, bypass the VGAE or harden the memberships. The no-VGAE setting fits the mixture directly to concatenated histograms and Fourier means. The hard setting assigns each client to its largest posterior component before computing population shares.
 
-```text
-pi_k = (1/N) sum over population i of Gamma_ik
-cluster_k = sum over participating i of Gamma_ik Delta_i
-            / (sum over participating i of Gamma_ik + epsilon)
-global_delta = sum over k of pi_k cluster_k
-```
+## Interpretation
 
-The population memberships and mixture shares are cached between GMM refreshes. Nonparticipating clients retain their most recent summaries. A summary-only bootstrap initializes all clients before the first communication round. This convention is an explicit implementation interpretation, not a detail fully specified by the manuscript equations.
-
-If both sums instead use the same client set, memberships sum to one per client, sample weighting is disabled, and epsilon is zero, the weights cancel:
-
-```text
-sum_k [(sum_i Gamma_ik)/N]
-      [(sum_i Gamma_ik Delta_i)/(sum_i Gamma_ik)]
-  = (1/N) sum_i Delta_i
-```
-
-The `participants` scope exposes that invariant and is covered by tests. Full participation with population shares has the same limit. A small positive epsilon only adds cluster-dependent shrinkage; it does not establish a general benefit from overlapping memberships. Any claim connecting the manuscript's ablations to an aggregation implementation needs the actual participant and population scopes and original experiment records.
-
-## Partitions and evaluation conventions
-
-The supplied structured generator allocates numerical class-ID anchor blocks, adjacent overlap, boundary-client mixtures, and deterministic label-preserving color shifts. It uses the manuscript's overlap ratios of 20%, 20%, 30%, and 10%, but these alone do not determine the background/object/animal templates in Tables 1 and 2. The original class mappings and sample-index assignments are not supplied with this repository. See [structured partitions](STRUCTURED_PARTITIONS.md) for the exact generator and saved metadata.
-
-The random partition uses Dirichlet concentration 0.3. Main profiles use 200 clients, 20 participants, 300 rounds, five local epochs, batch size 32, and the stated SGD settings. The implementation chooses MobileNetV2 with width 0.5 and a 512-dimensional penultimate layer; the manuscript specifies a lightweight MobileNet without all architectural details.
-
-For the no-VGAE ablation, Section 5.6 describes direct clustering. The updated profile fits the GMM to the concatenated histograms and RFF summaries from Eq. (15), bypassing graph embedding. This choice of direct input is explicit because the manuscript does not give a separate no-VGAE feature definition. The legacy spectral-embedding option remains available but is not used by that profile.
-
-Balanced accuracy, the 90%-of-final convergence threshold, CoV, and Min/Mean are implemented. By default, stability uses every recorded evaluation point and testing uses the clean held-out split. The simulator measures sequential local computation and server work without network-transfer emulation, so its runtime is not directly comparable to the manuscript's wall-clock values including simulated transfer. Hardware, timing boundaries, feature summaries, sample allocations, and random seeds must accompany comparisons.
-
-## Reported stress protocols
-
-Section 5.4 defines the following scenarios. They are retained here as specifications, not executable claims about the current static-partition runner:
-
-- **Client population variation:** generate 240 client partitions, keep 200 active, and replace 40 active clients every 20 rounds using inactive clients with matched group proportions.
-- **Mild temporal shift:** starting at round 101, transfer 5% of each client's local sampling mass to an adjacent group's label pool every 25 rounds, reaching 20% at round 176 while preserving local sample counts.
-- **OOD injection:** from round 151, replace 5% of each minibatch for a seed-fixed 20% of clients with resized SVHN images given uniformly sampled in-domain labels. The affected clients, replacement indices, and draws must be reused across compared methods.
-
-Implementing these scenarios also requires preserving changing-client summary caches and defining integer rounding for the minibatch replacement count. No static run, smoke test, or placeholder metric is presented as reproducing these stress results.
-
-## Version and migration
-
-Version 0.2.0 introduces FedSOAR naming, revised manuscript metadata, bilingual documentation, direct-summary no-VGAE ablation, and compatibility checks. Use `fedsoar`, `python -m fedsoar`, `federated.method: fedsoar`, and the `fedsoar:` configuration section for new work. Existing `fedhydra` entry points and configuration spellings remain accepted. Legacy checkpoints are normalized for naming differences while retaining the other resume compatibility checks; keep the original experiment name and run directory when resuming an existing experiment.
-
-Reported manuscript accuracies in the READMEs are transcribed from Table 5. Unit, integration, packaging, and CPU smoke checks verify software behavior; they do not substitute for the five-seed image-benchmark experiments.
+Cached summaries can differ in age, and overlap alone does not guarantee a smaller aggregation error. The simulator executes clients sequentially. Timed rounds include summary computation, local training, scheduled refreshes and aggregation. They exclude bootstrap, evaluation and network latency. A smoke run checks execution only. Benchmark comparisons require the actual datasets, recorded splits and repeated runs described in the [reproducibility guide](REPRODUCIBILITY.md).

@@ -13,14 +13,12 @@ data:
   clients_per_round: 2
   partition: structured
   alpha: 0.3
+  stress: none
   samples_per_client: 8
   min_samples_per_client: 4
   num_workers: 0
   image_size: 8
   structured_groups: 2
-  overlap_ratios: [0.2]
-  boundary_fraction: 0.5
-  profile_concentration: 80.0
   domain_shift_strength: 0.1
 
 model:
@@ -37,7 +35,6 @@ federated:
   weight_decay: 0.0
   server_learning_rate: 1.0
   method: fedsoar
-  proximal_mu: 0.0
   eval_every: 1
   checkpoint_every: 1
   bootstrap_summaries: true
@@ -50,6 +47,7 @@ fedsoar:
   rff_gamma: 1.0
   normalize_features: true
   hybrid_mode: adaptive
+  initial_omega: 0.5
   embedding_dimension: 4
   vgae_hidden_dimension: 8
   vgae_epochs: 2
@@ -73,4 +71,3 @@ fedsoar:
   scale_epsilon: 1.0e-12
   aggregation_epsilon: 1.0e-12
   sample_weighted_updates: false
-  mixture_share_scope: all_clients

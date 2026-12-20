@@ -11,10 +11,10 @@ authors:
     given-names: Zhiqiang
   - family-names: Shin
     given-names: Jitae
-version: 0.2.0
-date-released: 2026-10-01
+version: 0.3.0
+date-released: 2026-12-20
 license: MIT
-repository-code: "https://github.com/wsshinskku/FedHyDRA"
+repository-code: "https://github.com/wsshinskku/FedSOAR"
 preferred-citation:
   type: unpublished
   title: "Federated Learning under Client Heterogeneity via Soft Overlap-Aware Relations"

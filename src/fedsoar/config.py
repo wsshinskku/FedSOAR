@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,11 +33,7 @@ class DataConfig:
     num_workers: int = 4
     image_size: int = 32
     structured_groups: int = 5
-    overlap_ratios: list[float] = field(
-        default_factory=lambda: [0.20, 0.20, 0.30, 0.10]
-    )
-    boundary_fraction: float = 0.20
-    profile_concentration: float = 100.0
+    stress: str = "none"
     domain_shift_strength: float = 0.15
 
 
@@ -57,7 +54,6 @@ class FederatedConfig:
     weight_decay: float = 1.0e-4
     server_learning_rate: float = 1.0
     method: str = "fedsoar"
-    proximal_mu: float = 0.0
     eval_every: int = 1
     checkpoint_every: int = 20
     bootstrap_summaries: bool = True
@@ -95,7 +91,7 @@ class FedSOARConfig:
     scale_epsilon: float = 1.0e-12
     aggregation_epsilon: float = 1.0e-12
     sample_weighted_updates: bool = False
-    mixture_share_scope: str = "all_clients"
+    initial_omega: float = 0.5
 
 
 # Keep the original class name importable for existing user code.
@@ -108,17 +104,16 @@ class Config:
     data: DataConfig = field(default_factory=DataConfig)
     model: ModelConfig = field(default_factory=ModelConfig)
     federated: FederatedConfig = field(default_factory=FederatedConfig)
-    fedhydra: FedHyDRAConfig = field(default_factory=FedHyDRAConfig)
+    fedsoar: FedSOARConfig = field(default_factory=FedSOARConfig)
 
     @property
-    def fedsoar(self) -> FedSOARConfig:
-        """Canonical access to structural settings; ``fedhydra`` remains an alias."""
+    def fedhydra(self) -> FedSOARConfig:
+        """Legacy configuration attribute."""
+        return self.fedsoar
 
-        return self.fedhydra
-
-    @fedsoar.setter
-    def fedsoar(self, value: FedSOARConfig) -> None:
-        self.fedhydra = value
+    @fedhydra.setter
+    def fedhydra(self, value: FedSOARConfig) -> None:
+        self.fedsoar = value
 
     def to_dict(self) -> dict[str, Any]:
         return canonical_config_dict(asdict(self))
@@ -137,26 +132,48 @@ class Config:
             raise ValueError(
                 "min_samples_per_client and image_size must be positive; num_workers cannot be negative"
             )
-        if d.profile_concentration < 0 or d.domain_shift_strength < 0:
-            raise ValueError("profile_concentration and domain_shift_strength cannot be negative")
-        if not 0 <= d.boundary_fraction <= 1:
-            raise ValueError("data.boundary_fraction must be in [0, 1]")
-        if d.structured_groups < 2 or d.structured_groups > d.num_clients:
-            raise ValueError("data.structured_groups must be in [2, data.num_clients]")
-        if any(not 0 <= ratio < 1 for ratio in d.overlap_ratios):
-            raise ValueError("all overlap ratios must be in [0, 1)")
+        if not 0 <= d.domain_shift_strength <= 1:
+            raise ValueError("domain_shift_strength must be in [0, 1]")
+        if d.samples_per_client is not None and d.samples_per_client < d.min_samples_per_client:
+            raise ValueError("samples_per_client must meet the configured minimum")
+        if d.partition == "structured" and (
+            not 2 <= d.structured_groups <= d.num_clients or d.num_clients % d.structured_groups
+        ):
+            raise ValueError("Structured partitions need equal-size groups")
+        if d.stress not in {"none", "replacement", "shift", "ood"}:
+            raise ValueError("Expected none, replacement, shift or ood")
+        if d.stress != "none" and d.partition != "structured":
+            raise ValueError("Stress tests require a structured partition")
+        if d.name == "digits_five" and (
+            d.partition != "dirichlet"
+            or d.num_clients % 5
+            or d.image_size != 28
+            or d.domain_shift_strength
+        ):
+            raise ValueError(
+                "Digits-Five requires five equal client groups, Dirichlet splits, RGB 28 and no shift"
+            )
         if f.rounds < 1 or f.local_epochs < 1 or f.batch_size < 1:
             raise ValueError("rounds, local_epochs, and batch_size must be positive")
         if f.learning_rate <= 0 or f.server_learning_rate <= 0:
             raise ValueError("local and server learning rates must be positive")
-        if f.momentum < 0 or f.weight_decay < 0 or f.proximal_mu < 0:
-            raise ValueError("momentum, weight decay, and proximal_mu cannot be negative")
-        if f.method not in {"fedavg", "fedprox", "fedsoar", "fedhydra"}:
-            raise ValueError("federated.method must be fedavg, fedprox, or fedsoar (legacy: fedhydra)")
-        if f.method == "fedprox" and f.proximal_mu <= 0:
-            raise ValueError("fedprox requires federated.proximal_mu > 0")
+        if f.momentum < 0 or f.weight_decay < 0:
+            raise ValueError("Momentum and weight decay cannot be negative")
+        if f.method != "fedsoar":
+            raise ValueError("Only FedSOAR is implemented")
+        if f.summary_batch_size < 1 or (
+            f.max_summary_samples is not None and f.max_summary_samples < 1
+        ):
+            raise ValueError("Summary batch size and optional sample limit must be positive")
+        if not 0 <= self.experiment.seed < 2**32:
+            raise ValueError("Use a nonnegative 32-bit seed")
+        for section in (d, f, h, self.model):
+            if any(isinstance(x, float) and not math.isfinite(x) for x in asdict(section).values()):
+                raise ValueError("Settings must be finite")
         if self.model.width_multiplier <= 0 or not 0 <= self.model.dropout < 1:
-            raise ValueError("model width_multiplier must be positive and dropout must be in [0, 1)")
+            raise ValueError(
+                "model width_multiplier must be positive and dropout must be in [0, 1)"
+            )
         if f.eval_every < 1 or f.checkpoint_every < 1:
             raise ValueError("evaluation and checkpoint intervals must be positive")
         positive = {
@@ -189,16 +206,14 @@ class Config:
             raise ValueError("aggregation_epsilon and gmm_reg_covar cannot be negative")
         if h.gmm_max_iterations < 1:
             raise ValueError("gmm_max_iterations must be positive")
-        if h.mixture_share_scope not in {"all_clients", "participants"}:
-            raise ValueError(
-                "fedsoar.mixture_share_scope must be all_clients or participants"
-            )
+        if not 0 <= h.initial_omega <= 1:
+            raise ValueError("initial_omega must lie in [0, 1]")
+        if h.hybrid_interval > h.embedding_interval:
+            raise ValueError("hybrid_interval must be <= embedding_interval")
         if h.hybrid_mode not in {"adaptive", "fixed", "jsd_only", "mmd_only"}:
-            raise ValueError(
-                "fedsoar.hybrid_mode must be adaptive, fixed, jsd_only, or mmd_only"
-            )
-        if h.embedding_mode not in {"vgae", "summaries", "spectral"}:
-            raise ValueError("fedsoar.embedding_mode must be vgae, summaries, or spectral")
+            raise ValueError("fedsoar.hybrid_mode must be adaptive, fixed, jsd_only, or mmd_only")
+        if h.embedding_mode not in {"vgae", "summaries"}:
+            raise ValueError("fedsoar.embedding_mode must be vgae or summaries")
         if not 0 < h.vgae_learning_rate or not 0 <= h.vgae_kl_weight:
             raise ValueError("invalid VGAE optimization settings")
 
@@ -298,7 +313,7 @@ def load_config(path: str | Path, overrides: list[str] | None = None) -> Config:
         unknown = set(values) - known
         if unknown:
             raise KeyError(f"unknown keys in {name}: {sorted(unknown)}")
-        sections["fedhydra" if name == "fedsoar" else name] = section_type(**values)
+        sections[name] = section_type(**values)
 
     config = Config(**sections)
     config.validate()

@@ -1,13 +1,13 @@
 import numpy as np
+import pytest
 import torch
 
-from fedhydra.methods.vgae import (
+from fedsoar.methods.vgae import (
     VariationalGraphAutoencoder,
     fit_vgae,
-    spectral_embedding,
     vgae_loss,
 )
-from fedhydra.models.mobilenet import MobileNetV2Small
+from fedsoar.models.mobilenet import MobileNetV2Small
 
 
 def test_mobilenet_exposes_penultimate_features() -> None:
@@ -17,6 +17,21 @@ def test_mobilenet_exposes_penultimate_features() -> None:
     logits = model(inputs)
     assert features.shape == (2, model.feature_dimension)
     assert logits.shape == (2, 6)
+
+
+@pytest.mark.parametrize(
+    "classes, image_size, parameters",
+    [(100, 32, 485028), (200, 64, 536328), (10, 96, 438858), (10, 28, 438858)],
+)
+def test_mobilenet_paper_backbone(classes: int, image_size: int, parameters: int) -> None:
+    model = MobileNetV2Small(classes).eval()
+    assert sum(p.numel() for p in model.parameters() if p.requires_grad) == parameters
+    assert model.feature_dimension == 512
+    assert model.classifier[0].p == 0.2
+    with torch.no_grad():
+        features = model.extract_features(torch.randn(1, 3, image_size, image_size))
+        assert features.shape == (1, 512)
+        assert model.classifier(features).shape == (1, classes)
 
 
 def test_vgae_returns_deterministic_posterior_mean_shape() -> None:
@@ -40,15 +55,6 @@ def test_vgae_returns_deterministic_posterior_mean_shape() -> None:
     assert embeddings.shape == (4, 3)
     assert np.all(np.isfinite(embeddings))
     assert diagnostics.loss > 0
-
-
-def test_spectral_ablation_has_requested_shape_and_is_finite() -> None:
-    adjacency = np.array(
-        [[0, 1, 0], [1, 0, 0.2], [0, 0.2, 0]], dtype=np.float64
-    )
-    embeddings = spectral_embedding(adjacency, dimension=5)
-    assert embeddings.shape == (3, 5)
-    assert np.all(np.isfinite(embeddings))
 
 
 def test_vgae_elbo_terms_use_the_same_node_normalization() -> None:

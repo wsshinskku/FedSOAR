@@ -1,30 +1,60 @@
-# Structured client partitions
+# Client partitions
 
-The structured partition combines persistent client groups, adjacent label overlap, boundary clients, and label-preserving feature shifts. The CIFAR-100 profile uses five groups and adjacent overlap ratios of 20%, 20%, 30%, and 10%.
+[The partition module](../src/fedsoar/data/partition.py) builds splits from integer class IDs. A seed controls the group assignment, target proportions and shuffled example pools. Training never reads test labels. For the same dataset ordering and seed, the generated index lists can be saved and reused.
 
-The revised manuscript describes semantic background/object/animal templates in Tables 1 and 2. The generator below uses numerical class-ID anchor blocks plus deterministic color transforms. Matching the overlap percentages does not make these partitions identical to the manuscript's semantic assignment. Exact class mappings and original sample indices are needed for that comparison. `partition.json` makes this implementation's realized split inspectable.
+## Structured benchmarks
 
-## Generation rules
+Each row gives the percentage of a client's examples drawn from each block. The five groups each contain 40 clients. Group assignment is fixed for the base split. The same block may supply several groups, with each example allocated once at most.
 
-`structured_profiles()` applies these seeded rules:
+| Group | A | B | C | D | E |
+|---|---:|---:|---:|---:|---:|
+| A | 80 | 20 | 0 | 0 | 0 |
+| B | 20 | 60 | 20 | 0 | 0 |
+| C | 0 | 20 | 50 | 30 | 0 |
+| D | 0 | 0 | 30 | 60 | 10 |
+| E | 0 | 0 | 0 | 10 | 90 |
 
-1. Split class IDs into `structured_groups` disjoint anchor blocks.
-2. Allocate each group's class mass to its own anchor and adjacent anchors.
-3. Assign clients evenly to persistent groups and shuffle assignments.
-4. Select `boundary_fraction` clients without replacement and blend each with an adjacent group using a weight in `[0.35, 0.65]`.
-5. Draw final class profiles with the configured Dirichlet concentration.
-6. Allocate a fixed number of examples to each client without replacement. Redistribute an exhausted class's remaining demand over available classes.
-7. Apply a convex mixture of deterministic group color transforms to create conditional feature shift while preserving labels.
+| Dataset | A | B | C | D | E | Train images per client |
+|---|---|---|---|---|---|---:|
+| CIFAR-100 fine IDs | 0–19 | 20–39 | 40–59 | 60–79 | 80–99 | 250 |
+| Tiny-ImageNet, ascending WordNet IDs | 0–39 | 40–79 | 80–119 | 120–159 | 160–199 | 500 |
+| STL-10 | airplane, bird | car, cat | deer, dog | horse, monkey | ship, truck | 20 |
 
-Each `partition.json` records the exact sample indices, class profiles, domain memberships, group assignments, and boundary clients. Use the same seed and partition settings across compared methods.
+For example, a CIFAR-100 client in group C gets exactly 50 images from B, 125 from C and 75 from D. Each block's images are shuffled, then assigned without replacement. Class counts within the block may vary. All 50,000 CIFAR-100 and 100,000 Tiny-ImageNet training examples are assigned. STL-10 uses 4,000 of 5,000 labeled training examples. Its unlabeled split is unused.
 
-## Custom partitions
+The [dataset views](../src/fedsoar/data/datasets.py) apply a group-specific RGB shift of strength 0.15 to structured clients. These group identifiers describe the partition. The GMM estimates its own soft memberships from the cached summaries.
 
-Construct a `fedhydra.data.partition.Partition` with:
+All three training budgets give integer quotas. For custom budgets, adjacent-block counts are rounded to the nearest integer and the home block supplies the remainder. A shortfall in a required pool raises an error. Smaller synthetic fixtures use 20% on each adjacent edge.
 
-- `client_indices`: one integer NumPy array per client;
-- `domain_memberships`: an `N x G` row-stochastic array;
-- `class_profiles`: an `N x C` row-stochastic array;
-- `metadata`: JSON-serializable provenance.
+## Random and natural feature-shift benchmarks
 
-Call `partition.validate(dataset_size, minimum)` before training. To integrate a saved external split, load it into this object at the `build_partition()` call in `FederatedTrainer`.
+For the random partition, each client independently draws a class profile from a symmetric Dirichlet distribution with concentration 0.3 by default. The split uses no synthetic color shift. To vary label skew, change `data.alpha`.
+
+The following finite-pool choices specify how the implementation meets the equal client budgets.
+
+1. Draw a multinomial request from each client's profile.
+2. When requests exceed a class's supply, sample the requests to retain uniformly without replacement. Randomly interleave the remaining client deficits and sample again using their profiles restricted to available classes.
+3. Assign distinct examples from the shuffled class pools. Save both the requested profiles and realized proportions for inspection.
+
+Digits-Five uses domain IDs 0 through 4 for MNIST, MNIST-M, SVHN, USPS and SynthDigits. The same allocation runs independently within each domain over 40 clients. When `samples_per_client` is unset, the training budget is the size of the smallest domain divided by 40, rounded down. This implementation choice prevents cross-domain borrowing and keeps client budgets equal. Domain IDs are available for evaluating learned memberships. The model receives images and digit targets.
+
+## Held-out splits and inspection
+
+Local evaluation draws disjoint indices from the held-out pool using the same group quotas or Dirichlet profiles in a separate random stream. For shifted clients it uses the updated profiles. Each domain in Digits-Five supplies its own local test points with an equal budget set by the smallest held-out domain. Global balanced accuracy always uses the full test set.
+
+From an installed checkout, the following example generates the small synthetic split without training or downloads.
+
+```python
+from fedsoar.config import load_config
+from fedsoar.data.datasets import build_datasets
+from fedsoar.data.partition import build_local_test_indices, build_partition
+
+cfg = load_config("configs/smoke.yaml")
+seed = cfg.experiment.seed
+data = build_datasets(cfg.data, seed)
+training = build_partition(data.train_targets, cfg.data, seed, data.train_domains)
+local = build_local_test_indices(data.test_targets, training, seed, data.test_domains)
+print(training.metadata["assigned_samples"], [len(x) for x in local])
+```
+
+`training.to_jsonable()` records training indices, group memberships, class profiles, realized histograms and allocation settings. For structured data it also includes the contiguous class blocks and mixing matrix. The index values refer to positions within the corresponding dataset split. Keep the dataset version and ordering fixed when reusing them.
