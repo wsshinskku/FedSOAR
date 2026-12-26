@@ -112,7 +112,7 @@ def _structured(
     rng: np.random.Generator,
 ) -> list[np.ndarray]:
     # Symmetric exchanges preserve the total drawn from each block. Rounding only
-    # affects custom budgets. All three manuscript budgets give integer quotas.
+    # affects custom budgets. All three benchmark budgets give integer quotas.
     block_ids = np.repeat(np.arange(len(blocks)), [len(b) for b in blocks])
     counts = np.rint(_mixing(len(blocks)) * budget).astype(np.int64)
     np.fill_diagonal(counts, 0)
