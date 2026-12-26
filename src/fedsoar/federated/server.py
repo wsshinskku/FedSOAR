@@ -206,7 +206,3 @@ class FedSOARServer:
                 for key, value in state["gmm_state"].items()
             }
             self.gmm_state = GMMState(**gmm_state)
-
-
-# Both names refer to the same class, preserving legacy callers and state.
-FedHyDRAServer = FedSOARServer
