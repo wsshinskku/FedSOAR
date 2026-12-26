@@ -17,7 +17,7 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from fedsoar.config import Config, canonical_config_dict
+from fedsoar.config import Config
 from fedsoar.data import ClientDataset, build_datasets, build_local_test_indices
 from fedsoar.data.protocol import LocalTests, Protocol
 from fedsoar.evaluation import evaluate_local, evaluate_model, summarize_curve
@@ -326,7 +326,7 @@ class FederatedTrainer:
         saved_config = checkpoint.get("config")
         if (
             not isinstance(saved_config, dict)
-            or canonical_config_dict(saved_config) != self.config.to_dict()
+            or saved_config != self.config.to_dict()
         ):
             raise ValueError("checkpoint configuration differs from the requested configuration")
         self.model.load_state_dict(checkpoint["model"])
