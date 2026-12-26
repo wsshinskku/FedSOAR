@@ -1,8 +1,8 @@
 """Deterministic replacement, label-shift and out-of-domain training schedules.
 
-Round indices are zero-based in code and one-based in exported plans. The
-manuscript specifies the event sizes and timing. Matching exchanges, retiring
-slots and rounding fractions of an example are implementation conventions.
+Round indices are zero-based in code and one-based in exported plans. Event
+sizes and timing follow the paper. Exchanges are matched between paired clients,
+replaced clients keep their slot index, and fractional examples are rounded.
 """
 
 from __future__ import annotations
