@@ -12,7 +12,6 @@ license = {text = "MIT"}
 authors = [
   {name = "Wooseok Shin"},
   {name = "Janghoon Yang"},
-  {name = "Zhiqiang Shen"},
   {name = "Jitae Shin"},
 ]
 keywords = ["federated-learning", "non-iid", "vgae", "gmm", "mmd"]
@@ -42,7 +41,6 @@ dev = [
 
 [project.scripts]
 fedsoar = "fedsoar.cli:main"
-fedhydra = "fedhydra.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -63,4 +61,4 @@ select = ["E", "F", "I", "UP", "B"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["fedhydra", "fedsoar"]
+known-first-party = ["fedsoar"]
