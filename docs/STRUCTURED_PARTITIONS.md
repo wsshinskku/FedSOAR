@@ -30,13 +30,13 @@ All three training budgets give integer quotas. For custom budgets, adjacent-blo
 
 For the random partition, each client independently draws a class profile from a symmetric Dirichlet distribution with concentration 0.3 by default. The split uses no synthetic color shift. To vary label skew, change `data.alpha`.
 
-The following finite-pool choices specify how the implementation meets the equal client budgets.
+Equal client budgets are met from the finite class pools as follows.
 
 1. Draw a multinomial request from each client's profile.
 2. When requests exceed a class's supply, sample the requests to retain uniformly without replacement. Randomly interleave the remaining client deficits and sample again using their profiles restricted to available classes.
 3. Assign distinct examples from the shuffled class pools. Save both the requested profiles and realized proportions for inspection.
 
-Digits-Five uses domain IDs 0 through 4 for MNIST, MNIST-M, SVHN, USPS and SynthDigits. The same allocation runs independently within each domain over 40 clients. When `samples_per_client` is unset, the training budget is the size of the smallest domain divided by 40, rounded down. This implementation choice prevents cross-domain borrowing and keeps client budgets equal. Domain IDs are available for evaluating learned memberships. The model receives images and digit targets.
+Digits-Five uses domain IDs 0 through 4 for MNIST, MNIST-M, SVHN, USPS and SynthDigits. The same allocation runs independently within each domain over 40 clients. When `samples_per_client` is unset, the training budget is the size of the smallest domain divided by 40, rounded down. This prevents cross-domain borrowing and keeps client budgets equal. Domain IDs are available for evaluating learned memberships. The model receives images and digit targets.
 
 ## Held-out splits and inspection
 
