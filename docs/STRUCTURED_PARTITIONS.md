@@ -1,6 +1,6 @@
 # Client partitions
 
-[The partition module](../src/fedsoar/data/partition.py) builds splits from integer class IDs. A seed controls the group assignment, target proportions and shuffled example pools. Training never reads test labels. For the same dataset ordering and seed, the generated index lists can be saved and reused.
+This code generated the client partitions used in all experiments in the paper. [The partition module](../src/fedsoar/data/partition.py) builds splits from integer class IDs. A seed controls the group assignment, target proportions and shuffled example pools. Training never reads test labels. For the same dataset ordering and seed, the generated index lists can be saved and reused.
 
 ## Structured benchmarks
 
