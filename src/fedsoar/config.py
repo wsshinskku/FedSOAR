@@ -94,10 +94,6 @@ class FedSOARConfig:
     initial_omega: float = 0.5
 
 
-# Keep the original class name importable for existing user code.
-FedHyDRAConfig = FedSOARConfig
-
-
 @dataclass(slots=True)
 class Config:
     experiment: ExperimentConfig = field(default_factory=ExperimentConfig)
@@ -106,20 +102,11 @@ class Config:
     federated: FederatedConfig = field(default_factory=FederatedConfig)
     fedsoar: FedSOARConfig = field(default_factory=FedSOARConfig)
 
-    @property
-    def fedhydra(self) -> FedSOARConfig:
-        """Legacy configuration attribute."""
-        return self.fedsoar
-
-    @fedhydra.setter
-    def fedhydra(self, value: FedSOARConfig) -> None:
-        self.fedsoar = value
-
     def to_dict(self) -> dict[str, Any]:
-        return canonical_config_dict(asdict(self))
+        return asdict(self)
 
     def validate(self) -> None:
-        d, f, h = self.data, self.federated, self.fedhydra
+        d, f, h = self.data, self.federated, self.fedsoar
         if d.num_clients < 2:
             raise ValueError("data.num_clients must be at least 2")
         if not 1 <= d.clients_per_round <= d.num_clients:
@@ -227,25 +214,6 @@ _SECTIONS = {
 }
 
 
-def canonical_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
-    """Normalize naming aliases without changing scientific settings.
-
-    Normalize each YAML file before inheritance is merged so that a legacy child
-    can override a renamed parent, and vice versa. This also lets checkpoint
-    validation compare old and new configurations without relaxing its checks.
-    """
-
-    normalized = dict(raw)
-    if "fedhydra" in normalized:
-        if "fedsoar" in normalized:
-            raise ValueError("use only one of the fedsoar and legacy fedhydra sections per file")
-        normalized["fedsoar"] = normalized.pop("fedhydra")
-    federated = normalized.get("federated")
-    if isinstance(federated, dict) and federated.get("method") == "fedhydra":
-        normalized["federated"] = {**federated, "method": "fedsoar"}
-    return normalized
-
-
 def _deep_merge(base: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in update.items():
@@ -266,7 +234,6 @@ def _load_yaml_tree(path: Path, seen: set[Path] | None = None) -> dict[str, Any]
         raw = yaml.safe_load(stream) or {}
     if not isinstance(raw, dict):
         raise TypeError(f"configuration root must be a mapping: {path}")
-    raw = canonical_config_dict(raw)
     base_name = raw.pop("_base_", None)
     if base_name is None:
         return raw
@@ -295,10 +262,7 @@ def load_config(path: str | Path, overrides: list[str] | None = None) -> Config:
         if "=" not in expression:
             raise ValueError(f"override must be key=value: {expression}")
         key, encoded = expression.split("=", 1)
-        if key.startswith("fedhydra."):
-            key = "fedsoar." + key.removeprefix("fedhydra.")
         _set_nested(raw, key, yaml.safe_load(encoded))
-    raw = canonical_config_dict(raw)
 
     unknown_sections = set(raw) - set(_SECTIONS)
     if unknown_sections:
