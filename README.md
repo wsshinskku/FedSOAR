@@ -24,7 +24,7 @@ The last two commands require no dataset download. The first creates a split wit
 
 ## Data partitions
 
-Choose a configuration from the table. The standard experiments use 200 clients with 20 sampled uniformly without replacement per round. The [partition specification](docs/STRUCTURED_PARTITIONS.md) gives the exact five-by-five mixing matrix, class ordering and finite-pool rules.
+The generators in this repository produced the client partitions used in all experiments in the paper. Choose a configuration from the table. The standard experiments use 200 clients with 20 sampled uniformly without replacement per round. The [partition specification](docs/STRUCTURED_PARTITIONS.md) gives the exact five-by-five mixing matrix, class ordering and finite-pool rules.
 
 | Dataset | Structured | Random or natural | Training samples per client |
 |---|---|---|---:|
