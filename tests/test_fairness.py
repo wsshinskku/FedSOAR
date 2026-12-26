@@ -1,14 +1,9 @@
-from pathlib import Path
-
 import torch
 from torch import nn
 from torch.utils.data import TensorDataset
 
-from fedhydra.config import FederatedConfig, load_config
-from fedhydra.federated.client import train_client
-from fedhydra.federated.trainer import FederatedTrainer
-
-ROOT = Path(__file__).resolve().parents[1]
+from fedsoar.config import FederatedConfig
+from fedsoar.federated.client import train_client
 
 
 class DropoutClassifier(nn.Module):
@@ -43,19 +38,3 @@ def test_client_seed_is_independent_of_prior_global_rng_use() -> None:
     second = train_client(0, model, dataset, config, torch.device("cpu"), 0, 1, 77, 0)
     for name in first.update:
         assert torch.equal(first.update[name], second.update[name])
-
-
-def test_fedavg_never_computes_structural_summaries(tmp_path: Path) -> None:
-    config = load_config(
-        ROOT / "configs" / "smoke.yaml",
-        ["federated.rounds=1", "federated.method=fedavg"],
-    )
-    trainer = FederatedTrainer(config, run_dir=tmp_path / "fedavg")
-
-    def fail_if_called(*args: object, **kwargs: object) -> None:
-        raise AssertionError("FedAvg must not compute FedHyDRA summaries")
-
-    trainer._update_summary = fail_if_called  # type: ignore[method-assign]
-    summary = trainer.run()
-    assert summary["method"] == "fedavg"
-

@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from fedhydra.config import ModelConfig
+from fedsoar.config import ModelConfig
 
 
 def _make_divisible(value: float, divisor: int = 8) -> int:
@@ -63,7 +63,7 @@ class InvertedResidual(nn.Module):
 
 
 class MobileNetV2Small(nn.Module):
-    """MobileNetV2 scaled for 32-96 pixel research benchmarks."""
+    """MobileNetV2 scaled for 28–96 pixel research benchmarks."""
 
     def __init__(
         self,
@@ -109,7 +109,7 @@ class MobileNetV2Small(nn.Module):
                 nn.init.ones_(module.weight)
                 nn.init.zeros_(module.bias)
             elif isinstance(module, nn.Linear):
-                nn.init.normal_(module.weight, 0, 0.01)
+                nn.init.kaiming_normal_(module.weight, mode="fan_in", nonlinearity="linear")
                 nn.init.zeros_(module.bias)
 
     def extract_features(self, inputs: torch.Tensor) -> torch.Tensor:

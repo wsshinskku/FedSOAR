@@ -4,15 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fedsoar"
-version = "0.2.0"
-description = "FedSOAR: Federated Learning via Soft Overlap-Aware Relations"
+version = "0.3.0"
+description = "Federated Learning under Client Heterogeneity via Soft Overlap-Aware Relations"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
   {name = "Wooseok Shin"},
   {name = "Janghoon Yang"},
-  {name = "Zhiqiang Shen"},
   {name = "Jitae Shin"},
 ]
 keywords = ["federated-learning", "non-iid", "vgae", "gmm", "mmd"]
@@ -27,6 +26,7 @@ dependencies = [
   "numpy>=1.24,<3",
   "PyYAML>=6.0,<7",
   "scikit-learn>=1.3,<2",
+  "scipy>=1.10,<2",
   "torch>=2.1,<3",
   "torchvision>=0.16,<1",
   "tqdm>=4.66,<5",
@@ -41,7 +41,6 @@ dev = [
 
 [project.scripts]
 fedsoar = "fedsoar.cli:main"
-fedhydra = "fedhydra.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
@@ -62,4 +61,4 @@ select = ["E", "F", "I", "UP", "B"]
 ignore = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["fedhydra", "fedsoar"]
+known-first-party = ["fedsoar"]

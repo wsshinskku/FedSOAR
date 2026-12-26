@@ -1,0 +1,12 @@
+_base_: cifar100.yaml
+experiment:
+  name: digits-five-fedsoar
+data:
+  name: digits_five
+  root: data/digits-five
+  download: false
+  partition: dirichlet
+  samples_per_client: null
+  min_samples_per_client: 1
+  image_size: 28
+  domain_shift_strength: 0.0

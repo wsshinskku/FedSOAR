@@ -1,9 +1,10 @@
-"""Evaluation APIs shared with legacy FedHyDRA imports."""
+"""Evaluation helpers."""
 
-import sys
+from fedsoar.evaluation.metrics import (
+    ClassificationMetrics,
+    evaluate_local,
+    evaluate_model,
+    summarize_curve,
+)
 
-from fedhydra.evaluation import ClassificationMetrics, evaluate_model, metrics, summarize_curve
-
-sys.modules[__name__ + ".metrics"] = metrics
-
-__all__ = ["ClassificationMetrics", "evaluate_model", "summarize_curve"]
+__all__ = ["ClassificationMetrics", "evaluate_local", "evaluate_model", "summarize_curve"]

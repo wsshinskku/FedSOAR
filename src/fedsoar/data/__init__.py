@@ -1,12 +1,13 @@
-"""Dataset and partition APIs shared with legacy FedHyDRA imports."""
+"""Dataset loading and federated partition construction."""
 
-import sys
-from importlib import import_module
+from fedsoar.data.datasets import ClientDataset, DatasetBundle, build_datasets
+from fedsoar.data.partition import Partition, build_local_test_indices, build_partition
 
-from fedhydra.data import ClientDataset, DatasetBundle, Partition, build_datasets, build_partition
-
-for _module in ("datasets", "partition"):
-    globals()[_module] = import_module(f"fedhydra.data.{_module}")
-    sys.modules[f"{__name__}.{_module}"] = globals()[_module]
-
-__all__ = ["ClientDataset", "DatasetBundle", "Partition", "build_datasets", "build_partition"]
+__all__ = [
+    "ClientDataset",
+    "DatasetBundle",
+    "Partition",
+    "build_datasets",
+    "build_partition",
+    "build_local_test_indices",
+]

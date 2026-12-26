@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from fedhydra.config import load_config
-from fedhydra.federated import FederatedTrainer
+from fedsoar.config import load_config
+from fedsoar.federated import FederatedTrainer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,7 +12,7 @@ def test_full_smoke_run(tmp_path: Path) -> None:
         [
             "federated.rounds=1",
             "federated.checkpoint_every=1",
-            "fedhydra.vgae_epochs=1",
+            "fedsoar.vgae_epochs=1",
         ],
     )
     trainer = FederatedTrainer(config, run_dir=tmp_path / "run")
@@ -20,4 +20,3 @@ def test_full_smoke_run(tmp_path: Path) -> None:
     assert summary["method"] == "fedsoar"
     assert (tmp_path / "run" / "summary.json").is_file()
     assert (tmp_path / "run" / "checkpoints" / "round-0001.pt").is_file()
-

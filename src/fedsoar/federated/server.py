@@ -9,14 +9,13 @@ from typing import Any
 import numpy as np
 import torch
 
-from fedhydra.config import FedHyDRAConfig
-from fedhydra.methods.aggregation import aggregate_fedhydra
-from fedhydra.methods.gmm import GMMState, SoftGMM
-from fedhydra.methods.relations import RelationEngine, RelationState
-from fedhydra.methods.vgae import (
+from fedsoar.config import FedSOARConfig
+from fedsoar.methods.aggregation import aggregate_fedsoar
+from fedsoar.methods.gmm import GMMState, SoftGMM
+from fedsoar.methods.relations import RelationEngine, RelationState
+from fedsoar.methods.vgae import (
     VariationalGraphAutoencoder,
     fit_vgae,
-    spectral_embedding,
 )
 
 
@@ -26,6 +25,8 @@ class RefreshDiagnostics:
     embedding_updated: bool = False
     clustering_updated: bool = False
     omega_gradient: float | None = None
+    mean_difference: float | None = None
+    omega_objective: float | None = None
     vgae_loss: float | None = None
     vgae_reconstruction: float | None = None
     vgae_kl: float | None = None
@@ -33,10 +34,10 @@ class RefreshDiagnostics:
     gmm_converged: bool | None = None
 
 
-class FedHyDRAServer:
+class FedSOARServer:
     def __init__(
         self,
-        config: FedHyDRAConfig,
+        config: FedSOARConfig,
         clients: int,
         node_feature_dimension: int,
         device: torch.device,
@@ -46,8 +47,8 @@ class FedHyDRAServer:
         self.clients = clients
         self.device = device
         initial_omega = {
-            "adaptive": 0.5,
-            "fixed": 0.5,
+            "adaptive": config.initial_omega,
+            "fixed": config.initial_omega,
             "jsd_only": 1.0,
             "mmd_only": 0.0,
         }[config.hybrid_mode]
@@ -63,21 +64,15 @@ class FedHyDRAServer:
             config.vgae_hidden_dimension,
             config.embedding_dimension,
         ).to(device)
-        self.vgae_optimizer = torch.optim.Adam(
-            self.vgae.parameters(), lr=config.vgae_learning_rate
-        )
+        self.vgae_optimizer = torch.optim.Adam(self.vgae.parameters(), lr=config.vgae_learning_rate)
         self.gmm = SoftGMM(
             clusters=config.gmm_clusters,
             regularization=config.gmm_reg_covar,
             max_iterations=config.gmm_max_iterations,
             seed=seed,
         )
-        self.embeddings = np.zeros(
-            (clients, config.embedding_dimension), dtype=np.float64
-        )
-        self.responsibilities = np.full(
-            (clients, config.gmm_clusters), 1.0 / config.gmm_clusters
-        )
+        self.embeddings = np.zeros((clients, config.embedding_dimension), dtype=np.float64)
+        self.responsibilities = np.full((clients, config.gmm_clusters), 1.0 / config.gmm_clusters)
         self.mixture_weights = np.full(config.gmm_clusters, 1.0 / config.gmm_clusters)
         self.relation_state: RelationState | None = None
         self.gmm_state: GMMState | None = None
@@ -108,6 +103,8 @@ class FedHyDRAServer:
             diagnostics.omega_gradient = self.relations.update_omega(
                 cfg.hybrid_learning_rate, cfg.hybrid_regularization
             )
+            diagnostics.mean_difference = self.relations.mean_difference
+            diagnostics.omega_objective = self.relations.objective(cfg.hybrid_regularization)
             diagnostics.omega_updated = True
         if embedding_due:
             self.relation_state = self.relations.graph()
@@ -128,13 +125,10 @@ class FedHyDRAServer:
                 diagnostics.vgae_reconstruction = vgae.reconstruction
                 diagnostics.vgae_kl = vgae.kl
             elif cfg.embedding_mode == "summaries":
-                # Explicit no-VGAE convention: fit the GMM directly on Eq. (15)
-                # node features, without a learned or spectral graph embedding.
+                # The no-VGAE ablation fits the GMM directly on cached summaries.
                 self.embeddings = node_features.copy()
             else:
-                self.embeddings = spectral_embedding(
-                    self.relation_state.adjacency, cfg.embedding_dimension
-                )
+                raise ValueError("embedding_mode must be vgae or summaries")
             diagnostics.embedding_updated = True
         if clustering_due:
             self.gmm_state = self.gmm.fit(self.embeddings)
@@ -142,9 +136,7 @@ class FedHyDRAServer:
                 responsibilities = np.eye(cfg.gmm_clusters)[
                     self.gmm_state.responsibilities.argmax(axis=1)
                 ]
-                differences = (
-                    self.embeddings[:, None, :] - self.gmm_state.means[None, :, :]
-                )
+                differences = self.embeddings[:, None, :] - self.gmm_state.means[None, :, :]
                 hard_wss = float(
                     np.sum(responsibilities * np.sum(differences * differences, axis=2))
                 )
@@ -169,8 +161,10 @@ class FedHyDRAServer:
         updates: Sequence[dict[str, torch.Tensor]],
         participant_ids: Sequence[int],
         sample_counts: Sequence[int],
+        *,
+        population_counts: Sequence[int] | None = None,
     ) -> tuple[dict[str, torch.Tensor], np.ndarray]:
-        return aggregate_fedhydra(
+        return aggregate_fedsoar(
             updates=updates,
             participant_ids=participant_ids,
             responsibilities=self.responsibilities,
@@ -178,7 +172,7 @@ class FedHyDRAServer:
             sample_counts=sample_counts,
             epsilon=self.config.aggregation_epsilon,
             sample_weighted=self.config.sample_weighted_updates,
-            mixture_share_scope=self.config.mixture_share_scope,
+            population_counts=population_counts,
         )
 
     def state_dict(self) -> dict[str, Any]:
@@ -212,7 +206,3 @@ class FedHyDRAServer:
                 for key, value in state["gmm_state"].items()
             }
             self.gmm_state = GMMState(**gmm_state)
-
-
-# Both names refer to the same class, preserving legacy callers and state.
-FedSOARServer = FedHyDRAServer
