@@ -95,9 +95,6 @@ def aggregate_fedsoar(
     return result, priors
 
 
-aggregate_fedhydra = aggregate_fedsoar
-
-
 def apply_delta(
     global_state: TensorMap,
     delta: TensorMap,
