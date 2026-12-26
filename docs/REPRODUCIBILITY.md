@@ -27,7 +27,7 @@ fedsoar partition --config configs/cifar100.yaml --set data.stress=ood --output 
 | Label shift | At rounds 101, 126, 151 and 176, transfer a cumulative 5%, 10%, 15% and 20% of each client's mass toward adjacent blocks. Exchange samples across paired clients to keep assignments disjoint. Clients in the middle group exchange neighboring B and D samples. |
 | OOD | From round 151, a seeded set of 40 clients replaces 5% of local SGD minibatch examples with resized SVHN images and random labels in the current class range. Integer rounding carries the residual into later batches. The underlying training partition and evaluation set stay fixed. |
 
-These allocation and rounding rules specify details left open by the manuscript. For a shift, `stress.json` contains the new training and held-out indices at each event. In replacement runs, `participants` denotes active slots and `identities` records the clients that occupied those slots.
+For a shift, `stress.json` contains the new training and held-out indices at each event. In replacement runs, `participants` denotes active slots and `identities` records the clients that occupied those slots.
 
 ## Seeds, checkpoints and outputs
 
