@@ -2,7 +2,7 @@
 
 **Federated Learning under Client Heterogeneity via Soft Overlap-Aware Relations**
 
-[Algorithm](docs/IMPLEMENTATION_NOTES.md) · [Client partitions](docs/STRUCTURED_PARTITIONS.md) · [Reproducibility](docs/REPRODUCIBILITY.md) · [한국어](README.ko.md)
+[Algorithm](docs/IMPLEMENTATION_NOTES.md) · [Client partitions](docs/STRUCTURED_PARTITIONS.md) · [Reproducibility](docs/REPRODUCIBILITY.md)
 
 FedSOAR learns how clients overlap in label and feature space. A server maintains a global classifier and a cache of client summaries. It estimates population cluster shares from that cache and uses them to combine updates from the clients that took part in each round.
 
@@ -61,4 +61,4 @@ python scripts/summarize_runs.py --root runs --experiment cifar100-structured-fe
 
 The first command launches a full 300-round run. Remove `--dry-run` from the second command to launch the full seed series in a fresh run directory. Global balanced accuracy is the mean class accuracy on the full held-out test set. Local accuracy gives each client's held-out accuracy equal weight. The summary script reports sample standard deviations and 95% confidence intervals across completed seeds.
 
-See [experiment instructions](docs/REPRODUCIBILITY.md) for dataset layout, stress tests and resuming checkpoints. The [implementation map](docs/MANUSCRIPT_ALIGNMENT.md) identifies settings that the manuscript leaves open.
+See [experiment instructions](docs/REPRODUCIBILITY.md) for dataset layout, stress tests and resuming checkpoints. The [implementation map](docs/IMPLEMENTATION_MAP.md) links each component of the method to its source file.
