@@ -57,6 +57,7 @@ def _metrics(summary: dict[str, Any], path: Path) -> Metrics:
 
 def aggregate_runs(root: Path, experiment: str | None = None) -> dict[str, Any]:
     groups: dict[tuple[str, str], dict[int, Metrics]] = defaultdict(dict)
+    modes: dict[tuple[str, str], str] = {}
     for path in sorted(root.rglob("summary.json")):
         summary = json.loads(path.read_text(encoding="utf-8"))
         name = summary.get("experiment")
@@ -66,6 +67,9 @@ def aggregate_runs(root: Path, experiment: str | None = None) -> dict[str, Any]:
         seed = summary.get("seed")
         if not name or not method or type(seed) is not int:
             raise ValueError(f"{path} needs a run name, method and integer seed")
+        mode = summary.get("hybrid_mode", "unspecified")
+        if modes.setdefault((name, method), mode) != mode:
+            raise ValueError(f"mixed hybrid modes for {name}/{method}. Use separate experiments.")
         metrics = _metrics(summary, path)
         records = groups[(name, method)]
         if seed in records and records[seed] != metrics:
@@ -79,6 +83,7 @@ def aggregate_runs(root: Path, experiment: str | None = None) -> dict[str, Any]:
         result[f"{name}:{method}"] = {
             "experiment": name,
             "method": method,
+            "hybrid_mode": modes[name, method],
             "seeds": sorted(records),
             "accuracy_unit": "fraction",
             **{

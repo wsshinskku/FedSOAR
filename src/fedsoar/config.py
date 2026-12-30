@@ -67,7 +67,7 @@ class FedSOARConfig:
     rff_dimension: int = 256
     rff_gamma: float = 1.0
     normalize_features: bool = False
-    hybrid_mode: str = "adaptive"
+    hybrid_mode: str = "regls"
     embedding_dimension: int = 16
     vgae_hidden_dimension: int = 64
     vgae_epochs: int = 50
@@ -197,8 +197,8 @@ class Config:
             raise ValueError("initial_omega must lie in [0, 1]")
         if h.hybrid_interval > h.embedding_interval:
             raise ValueError("hybrid_interval must be <= embedding_interval")
-        if h.hybrid_mode not in {"adaptive", "fixed", "jsd_only", "mmd_only"}:
-            raise ValueError("fedsoar.hybrid_mode must be adaptive, fixed, jsd_only, or mmd_only")
+        if h.hybrid_mode not in {"regls", "adaptive", "fixed", "jsd_only", "mmd_only"}:
+            raise ValueError("fedsoar.hybrid_mode must be regls, adaptive, fixed, jsd_only, or mmd_only")
         if h.embedding_mode not in {"vgae", "summaries"}:
             raise ValueError("fedsoar.embedding_mode must be vgae or summaries")
         if not 0 < h.vgae_learning_rate or not 0 <= h.vgae_kl_weight:

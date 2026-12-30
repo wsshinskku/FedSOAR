@@ -27,11 +27,31 @@ class RefreshDiagnostics:
     omega_gradient: float | None = None
     mean_difference: float | None = None
     omega_objective: float | None = None
+    graph_omega: float | None = None
+    omega_pairs: int | None = None
+    omega_mse_before: float | None = None
+    omega_at_boundary: bool | None = None
     vgae_loss: float | None = None
     vgae_reconstruction: float | None = None
     vgae_kl: float | None = None
     gmm_wss: float | None = None
     gmm_converged: bool | None = None
+
+
+def update_gram(updates: Sequence[dict[str, torch.Tensor]]) -> np.ndarray:
+    """Dot products of concatenated model deltas, one tensor block at a time."""
+    n = len(updates)
+    gram = torch.zeros((n, n), dtype=torch.float64)
+    if not n:
+        return gram.numpy()
+    # model_delta already detached the floating-point updates and moved them to CPU.
+    for name in updates[0]:
+        block = torch.stack([update[name].reshape(-1) for update in updates])
+        if block.is_complex():
+            block = torch.view_as_real(block).flatten(start_dim=1)
+        block = block.double()
+        gram.addmm_(block, block.T)
+    return gram.numpy()
 
 
 class FedSOARServer:
@@ -47,6 +67,7 @@ class FedSOARServer:
         self.clients = clients
         self.device = device
         initial_omega = {
+            "regls": config.initial_omega,
             "adaptive": config.initial_omega,
             "fixed": config.initial_omega,
             "jsd_only": 1.0,
@@ -97,8 +118,9 @@ class FedSOARServer:
         embedding_due = round_index % cfg.embedding_interval == 0
         clustering_due = round_index % cfg.clustering_interval == 0
 
-        if (weight_due and cfg.hybrid_mode == "adaptive") or embedding_due:
+        if (weight_due and cfg.hybrid_mode in {"regls", "adaptive"}) or embedding_due:
             self.relations.discrepancies(histograms, rff_means)
+        # Preserve the original pre-graph ordering for legacy runs only.
         if weight_due and cfg.hybrid_mode == "adaptive":
             diagnostics.omega_gradient = self.relations.update_omega(
                 cfg.hybrid_learning_rate, cfg.hybrid_regularization
@@ -107,6 +129,7 @@ class FedSOARServer:
             diagnostics.omega_objective = self.relations.objective(cfg.hybrid_regularization)
             diagnostics.omega_updated = True
         if embedding_due:
+            diagnostics.graph_omega = self.omega
             self.relation_state = self.relations.graph()
             node_features = np.concatenate([histograms, rff_means], axis=1)
             if cfg.embedding_mode == "vgae":
@@ -155,6 +178,35 @@ class FedSOARServer:
             diagnostics.gmm_wss = self.gmm_state.wss
             diagnostics.gmm_converged = self.gmm_state.converged
         return diagnostics
+
+    def fit_after_aggregation(
+        self,
+        round_index: int,
+        updates: Sequence[dict[str, torch.Tensor]],
+        participant_ids: Sequence[int],
+        diagnostics: RefreshDiagnostics,
+    ) -> None:
+        """Fit the scalar for future graphs without rebuilding current memberships."""
+        cfg = self.config
+        if cfg.hybrid_mode != "regls" or round_index % cfg.hybrid_interval:
+            return
+        diagnostics.omega_pairs = 0
+        if len(updates) < 2:
+            return
+        fit = self.relations.fit_regls(
+            participant_ids,
+            update_gram(updates),
+            cfg.hybrid_learning_rate,
+            cfg.hybrid_regularization,
+        )
+        if fit is None:
+            return
+        diagnostics.omega_updated = True
+        diagnostics.omega_pairs = fit.pairs
+        diagnostics.omega_gradient = fit.gradient
+        diagnostics.omega_mse_before = fit.mse_before
+        diagnostics.omega_objective = fit.objective_after
+        diagnostics.omega_at_boundary = self.omega in (0.0, 1.0)
 
     def aggregate(
         self,

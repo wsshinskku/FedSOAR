@@ -8,7 +8,7 @@ The following table links the method and evaluation protocol to the [source pack
 | Replacement, label shift and out-of-domain samples | [stress.py](../src/fedsoar/data/stress.py) | Each scenario changes a structured split. The event plan uses one-based rounds. |
 | Image model and local training | [mobilenet.py](../src/fedsoar/models/mobilenet.py), [client.py](../src/fedsoar/federated/client.py) | Each selected client starts with the same global weights and a fresh SGD optimizer. |
 | Summary cache and round order | [trainer.py](../src/fedsoar/federated/trainer.py), [summaries.py](../src/fedsoar/methods/summaries.py) | Compare participant IDs with cache age and refresh flags. |
-| Dual-scale score and graph | [relations.py](../src/fedsoar/methods/relations.py) | Check the calibrated pair mean, projected step, symmetric edges and zero diagonal. |
+| Dual-scale score and graph | [relations.py](../src/fedsoar/methods/relations.py) | Check the participant-pair cosine targets, lagged projected step, symmetric edges and zero diagonal. |
 | Embeddings and memberships | [vgae.py](../src/fedsoar/methods/vgae.py), [gmm.py](../src/fedsoar/methods/gmm.py) | The server uses concatenated summaries as node features. Each membership row sums to one. |
 | Soft post-stratification | [server.py](../src/fedsoar/federated/server.py), [aggregation.py](../src/fedsoar/methods/aggregation.py) | Population shares include clients absent from the current update. Only participants contribute model deltas. |
 | Accuracy | [metrics.py](../src/fedsoar/evaluation/metrics.py) | Global balanced accuracy averages per-class recall on the full test split. Local accuracy gives each client's held-out accuracy equal weight. |
@@ -26,7 +26,7 @@ The image classifier uses a MobileNetV2-Small backbone with width multiplier 0.5
 
 The first three datasets have structured and random profiles. Digits-Five partitions each domain separately. The relation model receives no group or domain IDs. The [partition guide](STRUCTURED_PARTITIONS.md) specifies the block matrix, sample budgets, class ordering and finite-pool allocation rules.
 
-The [ablation configurations](../configs/) fix the mixture weight, use one discrepancy scale, bypass the VGAE or harden the memberships. The no-VGAE setting fits the mixture directly to concatenated histograms and Fourier means. The hard setting assigns each client to its largest posterior component before computing population shares.
+The [ablation configurations](../configs/) restore the prior adaptive rule, fix the mixture weight, use one discrepancy scale, bypass the VGAE or harden the memberships. The no-VGAE setting fits the mixture directly to concatenated histograms and Fourier means. The hard setting assigns each client to its largest posterior component before computing population shares.
 
 ## Interpretation
 

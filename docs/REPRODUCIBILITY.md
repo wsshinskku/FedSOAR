@@ -29,6 +29,18 @@ fedsoar partition --config configs/cifar100.yaml --set data.stress=ood --output 
 
 For a shift, `stress.json` contains the new training and held-out indices at each event. In replacement runs, `participants` denotes active slots and `identities` records the clients that occupied those slots.
 
+## Comparing weight rules
+
+The benchmark configs and the smoke test default to `fedsoar.hybrid_mode=regls`. For a matched comparison, keep the dataset, partition, schedule, seed and optimization settings identical. Choose separate experiment names for each rule.
+
+```bash
+fedsoar train --config configs/cifar100.yaml --set experiment.name=cifar-regls --set experiment.seed=0
+fedsoar train --config configs/cifar100.yaml --set experiment.name=cifar-legacy --set experiment.seed=0 --set fedsoar.hybrid_mode=adaptive
+fedsoar train --config configs/cifar100.yaml --set experiment.name=cifar-equal --set experiment.seed=0 --set fedsoar.hybrid_mode=fixed --set fedsoar.initial_omega=0.5
+```
+
+The historical `adaptive` rule minimizes the mean mixed discrepancy and updates before graph construction. The `fixed`, `jsd_only` and `mmd_only` controls keep their original behavior. Models using the revised rule require training from initialization. The loader compares the entire resolved configuration, including the mode, before resuming. To resume an earlier adaptive checkpoint, specify the original experiment name and settings with `--set fedsoar.hybrid_mode=adaptive`. Keep historical summaries in a separate directory. The summarizer rejects a mix of modes, including unlabelled historical summaries, in one experiment group.
+
 ## Seeds, checkpoints and outputs
 
 The default sampling sequence uses seed + 202, independently of client SGD. The RFF projection and phases use seed + 101. The GMM uses seed + 303. The batch order, model initialization, partition and event schedule are reproducible for a fixed environment and configuration. Numerical libraries and GPU kernels can introduce variation.

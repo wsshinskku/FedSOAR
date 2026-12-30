@@ -11,6 +11,7 @@ def test_base_config_and_override() -> None:
         ["experiment.seed=3", "fedsoar.graph_neighbors=10"],
     )
     assert config.data.partition == "dirichlet"
+    assert config.fedsoar.hybrid_mode == "regls"
     assert config.data.alpha == 0.3
     assert config.experiment.seed == 3
     assert config.fedsoar.graph_neighbors == 10
@@ -20,6 +21,8 @@ def test_ablation_configs_select_explicit_modes() -> None:
     fixed = load_config(ROOT / "configs" / "ablation-fixed-hybrid.yaml")
     no_vgae = load_config(ROOT / "configs" / "ablation-no-vgae.yaml")
     hard = load_config(ROOT / "configs" / "ablation-hard-gmm.yaml")
+    legacy = load_config(ROOT / "configs" / "ablation-legacy-adaptive.yaml")
+    assert legacy.fedsoar.hybrid_mode == "adaptive"
     assert fixed.fedsoar.hybrid_mode == "fixed"
     assert no_vgae.fedsoar.embedding_mode == "summaries"
     assert hard.fedsoar.hard_memberships

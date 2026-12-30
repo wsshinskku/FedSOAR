@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,6 +18,14 @@ class RelationState:
     similarity: np.ndarray
     directed_edges: np.ndarray
     adjacency: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class RegLSFit:
+    pairs: int
+    gradient: float
+    mse_before: float
+    objective_after: float
 
 
 def pairwise_jsd(histograms: np.ndarray) -> np.ndarray:
@@ -132,7 +141,7 @@ class RelationEngine:
         return float(np.mean(self._jsd_scaled[upper] - self._mmd2_scaled[upper]))
 
     def objective(self, regularization: float) -> float:
-        """Evaluate the scalar objective at the current weight after projection."""
+        """Evaluate the legacy mean-discrepancy objective after projection."""
         if self._mmd2_scaled is None:
             raise RuntimeError("compute discrepancies before evaluating the objective")
         mean_b = float(self._mmd2_scaled[np.triu_indices(self.clients, k=1)].mean())
@@ -153,6 +162,57 @@ class RelationEngine:
             regularization,
         )
         return gradient
+
+    def fit_regls(
+        self,
+        participant_ids: Sequence[int],
+        gram: np.ndarray,
+        learning_rate: float,
+        regularization: float,
+    ) -> RegLSFit | None:
+        """Take one projected step using the current participants' update Gram matrix."""
+        if self._jsd_scaled is None or self._mmd2_scaled is None:
+            raise RuntimeError("compute discrepancies before fitting omega")
+        ids = np.asarray(participant_ids)
+        gram = np.asarray(gram, dtype=np.float64)
+        if ids.ndim != 1 or gram.shape != (ids.size, ids.size):
+            raise ValueError("participant IDs must align with the update Gram matrix")
+        if ids.size < 2:
+            return None
+        if (
+            ids.dtype.kind not in "iu"
+            or (ids < 0).any()
+            or (ids >= self.clients).any()
+            or np.unique(ids).size != ids.size
+        ):
+            raise ValueError("participant IDs must be distinct integer population indices")
+
+        # Filter invalid updates before dividing. Each unordered pair contributes once.
+        squared_norms = np.diag(gram)
+        valid = np.flatnonzero(np.isfinite(squared_norms) & (squared_norms > 0))
+        i, j = np.triu_indices(valid.size, k=1)
+        i, j = valid[i], valid[j]
+        finite = np.isfinite(gram[i, j])
+        i, j = i[finite], j[finite]
+        if not i.size:
+            return None
+        cosine = gram[i, j] / np.sqrt(squared_norms[i]) / np.sqrt(squared_norms[j])
+        target = (1.0 - np.clip(cosine, -1.0, 1.0)) / 2.0
+
+        # The calibration spans the whole cache. Only the loss uses participant pairs.
+        pair = (ids[i], ids[j])
+        b = self._mmd2_scaled[pair]
+        x = self._jsd_scaled[pair] - b
+        residual = b + self.omega * x - target
+        gradient = 2.0 * float(np.mean(x * residual)) + 2.0 * regularization * (self.omega - 0.5)
+        self.omega = float(np.clip(self.omega - learning_rate * gradient, 0.0, 1.0))
+        mse_after = float(np.mean((b + self.omega * x - target) ** 2))
+        return RegLSFit(
+            pairs=int(i.size),
+            gradient=gradient,
+            mse_before=float(np.mean(residual**2)),
+            objective_after=mse_after + regularization * (self.omega - 0.5) ** 2,
+        )
 
     def graph(self) -> RelationState:
         if self._jsd_scaled is None or self._mmd2_scaled is None:

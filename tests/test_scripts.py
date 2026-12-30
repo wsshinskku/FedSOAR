@@ -78,3 +78,11 @@ def test_conflicting_repeated_seed_rejected(tmp_path: Path) -> None:
     result = _run("summarize_runs.py", "--root", tmp_path, check=False)
     assert result.returncode != 0
     assert "conflicting summaries" in result.stderr
+
+
+def test_legacy_and_regls_summaries_never_pool_silently(tmp_path: Path) -> None:
+    _write(tmp_path / "old", 7, local_accuracy=0.3)
+    _write(tmp_path / "new", 8, local_accuracy=0.8, hybrid_mode="regls")
+    result = _run("summarize_runs.py", "--root", tmp_path, check=False)
+    assert result.returncode != 0
+    assert "mixed hybrid modes" in result.stderr

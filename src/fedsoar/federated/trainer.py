@@ -22,7 +22,7 @@ from fedsoar.data import ClientDataset, build_datasets, build_local_test_indices
 from fedsoar.data.protocol import LocalTests, Protocol
 from fedsoar.evaluation import evaluate_local, evaluate_model, summarize_curve
 from fedsoar.federated.client import ClientResult, train_client
-from fedsoar.federated.server import FedSOARServer
+from fedsoar.federated.server import FedSOARServer, RefreshDiagnostics
 from fedsoar.methods.aggregation import apply_delta
 from fedsoar.methods.summaries import RandomFourierFeatures, compute_client_summary
 from fedsoar.models import build_model
@@ -255,16 +255,20 @@ class FederatedTrainer:
             results.append(result)
         return results
 
-    def _aggregate(self, results: list[ClientResult]) -> tuple[dict[str, torch.Tensor], np.ndarray]:
+    def _aggregate(
+        self, round_index: int, results: list[ClientResult], refresh: RefreshDiagnostics
+    ) -> tuple[dict[str, torch.Tensor], np.ndarray]:
         updates = [result.update for result in results]
         counts = [result.sample_count for result in results]
         participants = [result.client_id for result in results]
-        return self.server.aggregate(
+        delta, priors = self.server.aggregate(
             updates,
             participants,
             counts,
             population_counts=[len(ix) for ix in self.partition.client_indices],
         )
+        self.server.fit_after_aggregation(round_index, updates, participants, refresh)
+        return delta, priors
 
     def _append_metric(self, row: dict[str, Any]) -> None:
         self.metrics.append(row)
@@ -367,7 +371,7 @@ class FederatedTrainer:
             self._advance_population(round_index)
             results = self._train_participants(round_index, participants)
             refresh = self.server.refresh(round_index, self.histogram_cache, self.rff_cache)
-            delta, priors = self._aggregate(results)
+            delta, priors = self._aggregate(round_index, results, refresh)
             updated = apply_delta(
                 self.model.state_dict(), delta, self.config.federated.server_learning_rate
             )
@@ -385,6 +389,16 @@ class FederatedTrainer:
                     "mean_difference": refresh.mean_difference,
                     "omega_gradient": refresh.omega_gradient,
                     "omega_objective": refresh.omega_objective,
+                    **(
+                        {
+                            "graph_omega": refresh.graph_omega,
+                            "omega_pairs": refresh.omega_pairs,
+                            "omega_mse_before": refresh.omega_mse_before,
+                            "omega_at_boundary": refresh.omega_at_boundary,
+                        }
+                        if self.config.fedsoar.hybrid_mode == "regls"
+                        else {}
+                    ),
                     "embedding_updated": refresh.embedding_updated,
                     "clustering_updated": refresh.clustering_updated,
                     "vgae_loss": refresh.vgae_loss,
@@ -444,6 +458,7 @@ class FederatedTrainer:
             "experiment": self.config.experiment.name,
             "seed": self.config.experiment.seed,
             "method": self.config.federated.method,
+            "hybrid_mode": self.config.fedsoar.hybrid_mode,
             "curve": curve,
             "local_accuracy": self.metrics[-1]["local_accuracy"],
             "mean_round_seconds": float(

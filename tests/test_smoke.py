@@ -18,5 +18,10 @@ def test_full_smoke_run(tmp_path: Path) -> None:
     trainer = FederatedTrainer(config, run_dir=tmp_path / "run")
     summary = trainer.run()
     assert summary["method"] == "fedsoar"
+    assert summary["hybrid_mode"] == "regls"
+    first = trainer.round_times[0]
+    assert first["graph_omega"] == 0.5
+    assert first["omega_pairs"] == 1
+    assert first["omega_gradient"] is not None
     assert (tmp_path / "run" / "summary.json").is_file()
     assert (tmp_path / "run" / "checkpoints" / "round-0001.pt").is_file()

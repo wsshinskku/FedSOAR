@@ -1,0 +1,7 @@
+_base_: cifar100.yaml
+
+experiment:
+  name: cifar100-ablation-legacy-adaptive
+
+fedsoar:
+  hybrid_mode: adaptive

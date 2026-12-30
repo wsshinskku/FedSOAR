@@ -46,7 +46,7 @@ fedsoar:
   rff_dimension: 256
   rff_gamma: 1.0
   normalize_features: false
-  hybrid_mode: adaptive
+  hybrid_mode: regls
   initial_omega: 0.5
   embedding_dimension: 16
   vgae_hidden_dimension: 64

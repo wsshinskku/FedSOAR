@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 from fedsoar.config import load_config
-from fedsoar.federated.server import FedSOARServer
+from fedsoar.federated.server import FedSOARServer, update_gram
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,10 +50,11 @@ def test_no_vgae_clusters_raw_node_features_and_reuses_cache(monkeypatch) -> Non
     assert not diagnostics.embedding_updated and not diagnostics.clustering_updated
 
 
-def test_server_initialization_and_refresh_order() -> None:
+def test_legacy_server_initialization_and_refresh_order() -> None:
     config = load_config(
         ROOT / "configs" / "smoke.yaml",
         [
+            "fedsoar.hybrid_mode=adaptive",
             "fedsoar.hybrid_interval=2",
             "fedsoar.embedding_interval=3",
             "fedsoar.clustering_interval=6",
@@ -120,3 +121,47 @@ def test_hard_aggregation_preserves_all_client_shares() -> None:
     delta, priors = server.aggregate([{"weight": torch.tensor(4.0)}], [3], [8])
     np.testing.assert_allclose(priors, server.mixture_weights)
     assert np.isclose(delta["weight"].item(), 1.0)
+
+
+def test_regls_first_changes_a_future_graph() -> None:
+    config = load_config(
+        ROOT / "configs" / "smoke.yaml",
+        [
+            "fedsoar.hybrid_interval=2",
+            "fedsoar.embedding_interval=2",
+            "fedsoar.clustering_interval=4",
+        ],
+    ).fedsoar
+    server = FedSOARServer(config, 4, 4, torch.device("cpu"), seed=17)
+    h = np.array([[0.8, 0.2], [0.7, 0.3], [0.2, 0.8], [0.3, 0.7]])
+    phi = np.array([[0, 1], [1, 0], [0, 1], [0, 0]], dtype=float)
+    ids = [2, 0]
+    updates = [
+        {"w": torch.tensor([2.0, 0.0]), "b": torch.tensor(1.0)},
+        {"w": torch.tensor([1.0, 0.0]), "b": torch.tensor(0.5)},
+    ]
+    np.testing.assert_allclose(update_gram(updates), [[5, 2.5], [2.5, 1.25]])
+    diagnostics = server.refresh(0, h, phi)
+    graph = server.relation_state
+    before = server.responsibilities.copy()
+    assert diagnostics.graph_omega == server.omega == 0.5
+    delta, _ = server.aggregate(updates, ids, [8, 8])
+    server.fit_after_aggregation(0, updates, ids, diagnostics)
+    assert diagnostics.omega_pairs == 1 and diagnostics.omega_updated
+    fitted = server.omega
+    assert 0 < fitted < 0.5
+    assert server.relation_state is graph
+    np.testing.assert_array_equal(before, server.responsibilities)
+    repeated, _ = server.aggregate(updates, ids, [8, 8])
+    assert torch.equal(delta["w"], repeated["w"])
+
+    skipped = server.refresh(1, h, phi)
+    server.fit_after_aggregation(1, updates, ids, skipped)
+    assert skipped.omega_pairs is None and server.omega == fitted
+    refreshed = server.refresh(2, h, phi)
+    assert refreshed.graph_omega == fitted
+    assert not refreshed.clustering_updated
+    np.testing.assert_array_equal(before, server.responsibilities)
+    server.fit_after_aggregation(2, [{"w": torch.zeros(1)}] * 2, ids, refreshed)
+    assert refreshed.omega_pairs == 0 and not refreshed.omega_updated
+    assert server.omega == fitted
