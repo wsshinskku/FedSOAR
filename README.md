@@ -8,7 +8,7 @@ FedSOAR learns how clients overlap in label and feature space. A server maintain
 
 This repository provides the FedSOAR algorithm, its component ablations, the data partition generators and the evaluation code. All reported metrics are computed from the run. The smoke configuration uses synthetic images and runs on CPU.
 
-The default `fedsoar.hybrid_mode=regls` fits the label–feature weight to dissimilarity between uploaded model updates. It keeps the graph, VGAE, mixture and soft post-stratification pipeline intact. Earlier benchmark results used `adaptive`. Evaluate the revised rule in fresh runs before attributing any scores to it.
+FedSOAR fits the label–feature weight to dissimilarity between uploaded model updates. The server uses regularized least squares and applies each fitted weight at a later graph refresh.
 
 ## Quick start
 
@@ -60,8 +60,6 @@ fedsoar train --config configs/cifar100.yaml --set experiment.seed=0
 python scripts/run_seeds.py --config configs/cifar100.yaml --count 50 --dry-run
 python scripts/summarize_runs.py --root runs --experiment cifar100-structured-fedsoar --output runs/aggregate.json
 ```
-
-For a matched reference, use [the legacy configuration](configs/ablation-legacy-adaptive.yaml) with the same seeds. See the [mode comparison](docs/REPRODUCIBILITY.md#comparing-weight-rules) for other datasets.
 
 The first command launches a full 300-round run. Remove `--dry-run` from the second command to launch the full seed series in a fresh run directory. Global balanced accuracy is the mean class accuracy on the full held-out test set. Local accuracy gives each client's held-out accuracy equal weight. The summary script reports sample standard deviations and 95% confidence intervals across completed seeds.
 

@@ -190,6 +190,8 @@ class FedSOARServer:
         cfg = self.config
         if cfg.hybrid_mode != "regls" or round_index % cfg.hybrid_interval:
             return
+        # Keep the historical full-cache statistic for trace comparisons only.
+        diagnostics.mean_difference = self.relations.mean_difference
         diagnostics.omega_pairs = 0
         if len(updates) < 2:
             return

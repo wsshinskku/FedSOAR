@@ -6,7 +6,7 @@ The [benchmark configuration](../configs/cifar100.yaml) supplies the defaults be
 
 The server first collects a summary from every client and sets all $K$ entries in each membership row to $1/K$. Each round samples 20 of 200 active clients uniformly without replacement. Participants compute summaries with the **round-start global model** and train independent copies of that model. The server updates their cache entries. Other clients retain their latest summaries, which may come from older feature extractors.
 
-Refreshes use the zero-based round index. CSV round numbers begin at one. All three schedules start at index zero. With the default RegLS rule each round executes the due operations in the order below. A 300-round run includes 30 embedding refreshes, 15 mixture fits, 300 aggregations and 60 opportunities to update the weight.
+Refreshes use the zero-based round index. CSV round numbers begin at one. All three schedules start at index zero. FedSOAR executes the due operations in the order below. A 300-round run includes 30 embedding refreshes, 15 mixture fits, 300 aggregations and 60 opportunities to update the weight.
 
 | Interval | Operation | Main settings |
 |---|---|---|
@@ -60,6 +60,6 @@ With `sample_weighted_updates=true`, the server uses sample-count-weighted popul
 
 ## Reading diagnostics
 
-- `round_times.csv` records every round. In RegLS runs `graph_omega` is the weight used for each rebuilt graph, while `omega` is the end-of-round scalar saved for future use. `omega_pairs` is blank between fits and zero on skipped fits. `omega_mse_before` is the unpenalized prediction error before fitting on the current pairs. `omega_gradient` gives the full gradient, `omega_objective` the penalized loss after projection, and `omega_at_boundary` flags fitted endpoints. Only the legacy mode records `mean_difference`.
+- `round_times.csv` records every round. In FedSOAR runs `graph_omega` is the weight used for each rebuilt graph, while `omega` is the end-of-round scalar saved for future use. `omega_pairs` is blank between fits and zero on skipped fits. `omega_mse_before` is the unpenalized prediction error before fitting on the current pairs. `omega_gradient` gives the full gradient, `omega_objective` the penalized loss after projection, and `omega_at_boundary` flags fitted endpoints. For continuity, `mean_difference` records the population mean of $a_{ij}-b_{ij}$ at each scheduled fit. This statistic is descriptive and does not enter the squared-error gradient.
 - `metrics.csv` records evaluation rounds. Inspect `mixture_priors` together with `participants` to distinguish population shares from the sampled clients. The within-cluster sum of squares (`wss`) persists until the next mixture fit.
 - `summary.json` summarizes the balanced-accuracy curve and final local accuracy. Digits-Five runs also report agreement between the largest membership per client and the recorded domain using ARI and NMI.
